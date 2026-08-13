@@ -18,6 +18,7 @@ import { isPromptTooLongMessage } from './services/api/errors.js'
 import type {
   ApiRetryStatusEvent,
   AssistantMessage,
+  AttachmentMessage,
   Message,
   RequestStartEvent,
   StreamEvent,
@@ -34,6 +35,7 @@ import { CanUseToolFn } from './hooks/useCanUseTool.js'
 import { applyToolResultBudget } from './utils/toolResultStorage.js'
 import { buildPostCompactMessages } from './services/compact/compact.js'
 import { microcompactMessages } from './services/compact/mircoCompact.js'
+import { count } from './utils/array.js'
 const reactiveCompact = (require('./services/compact/reactiveCompact.js') as typeof import('./services/compact/reactiveCompact.js'))
 export type QueryParams = {
   messages: Message[]
@@ -218,26 +220,8 @@ async function* queryLoop(
       }
     }
     toolUseContext = { ...toolUseContext, messages: messagesForQuery }
-    const mediaRecoveryEnabled =reactiveCompact?.isReactiveCompactEnabled() ?? false
-    yield { type: 'stream_request_start' }
-
-    const assistantMessages: AssistantMessage[] = []
-    const toolResults: UserMessage[] = []
-    const toolUseBlocks: ToolUseBlock[] = []
-    let needsFollowUp = false
-
-    const model =
-      toolUseContext.options.mainLoopModel || fallbackModel || 'kimi-k2.6'
-
-    const fullSystemPrompt = asSystemPrompt(appendSystemContext(params.systemPrompt, params.systemContext),)
-
-    const useStreamingToolExecution = config.gates.streamingToolExecution
-    const streamingToolExecutor = useStreamingToolExecution
-      ? new StreamingToolExecutor(toolUseContext.options.tools, toolUseContext,canUseTool)
-      : null
-       reactiveCompact?.isReactiveCompactEnabled() ?? false
-    
-    if (//没有进行自动压缩兜底，检查输入内容（消息）是否超出了模型的令牌（token）限制，如果超出则返回错误。
+    const mediaRecoveryEnabled =reactiveCompact?.isReactiveCompactEnabled() ?? false//媒体恢复
+     if (//没有进行自动压缩兜底，检查输入内容（消息）是否超出了模型的令牌（token）限制，如果超出则返回错误。
       !compactionResult &&
       querySource !== 'compact' &&
       querySource !== 'session_memory' &&
@@ -259,6 +243,24 @@ async function* queryLoop(
         return { reason: 'blocking_limit' }
       }
     }
+    yield { type: 'stream_request_start' }
+
+    const assistantMessages: AssistantMessage[] = []
+    const toolResults: (UserMessage | AttachmentMessage)[] = []
+    const toolUseBlocks: ToolUseBlock[] = []
+    let needsFollowUp = false
+
+    const model =
+      toolUseContext.options.mainLoopModel || fallbackModel 
+
+    const fullSystemPrompt = asSystemPrompt(appendSystemContext(params.systemPrompt, params.systemContext),)
+
+    const useStreamingToolExecution = config.gates.streamingToolExecution
+    const streamingToolExecutor = useStreamingToolExecution
+      ? new StreamingToolExecutor(toolUseContext.options.tools, toolUseContext,canUseTool)
+      : null
+    
+   
 // // 预测自动压缩：评估本次增长是否会超出上下文窗口范围。直接使用有效上下文窗口（不使用自动压缩缓冲区）来进行判断，
 // // 以避免因调用已减去了缓冲区大小的 getAutoCompactThreshold 方法而导致重复预留资源。
 //     if (!autoCompactOutcome.compactionResult && isAutoCompactEnabled()) {
@@ -296,15 +298,9 @@ async function* queryLoop(
 //     }
     try {
       const appState = toolUseContext.getAppState()
-      logForDebugging('query: forwarding tools to provider', {
-        level: 'debug',
-        toolCount: toolUseContext.options.tools.length,
-        toolNames: toolUseContext.options.tools.map(tool => tool.name),
-        mcpToolCount: appState.mcp.tools.length,
-        mcpToolNames: appState.mcp.tools.map(tool => tool.name),
-      })
+
       for await (const message of queryModelWithStreamingImpl({
-        messages:prependUserContext(messagesForQuery, userContext),
+        messages:prependUserContext(messagesForQuery, userContext),//userContext不作为上下文 而是每次请求前附加
         systemPrompt: fullSystemPrompt,
         thinkingConfig: toolUseContext.options.thinkingConfig,
         tools: toolUseContext.options.tools,
@@ -314,7 +310,7 @@ async function* queryLoop(
             const appState = toolUseContext.getAppState()
             return appState.toolPermissionContext
           },
-          model,
+          model:"gpt-4o-mini",
           toolChoice: undefined,
           mcpTools: appState.mcp.tools,
           hasPendingMcpServers: appState.mcp.clients.some(
@@ -411,8 +407,18 @@ async function* queryLoop(
     
     if (!needsFollowUp) {
       const lastMessage = assistantMessages.at(-1)
+
       const isWithheld413 =lastMessage?.type === 'assistant' &&lastMessage.isApiErrorMessage &&isPromptTooLongMessage(lastMessage)
+      // Media-size rejections (image/PDF/many-image) are recoverable via
+      // reactive compact's strip-retry. Unlike PTL, media errors skip the
+      // collapse drain — collapse doesn't strip images. mediaRecoveryEnabled
+      // is the hoisted gate from before the stream loop (same value as the
+      // withholding check — these two must agree or a withheld message is
+      // lost). If the oversized media is in the preserved tail, the
+      // post-compact turn will media-error again; hasAttemptedReactiveCompact
+      // prevents a spiral and the error surfaces.
       const isWithheldMedia =mediaRecoveryEnabled &&reactiveCompact?.isWithheldMediaSizeError(lastMessage as Message)
+
       if ((isWithheld413 || isWithheldMedia) && reactiveCompact) {
         const compacted = await reactiveCompact.tryReactiveCompact({
           hasAttempted: hasAttemptedReactiveCompact,
@@ -564,35 +570,44 @@ async function* queryLoop(
 		}
 		return { reason: 'aborted_tools' }
 	}
-    // 在轮次之间刷新工具，以便新连接的 MCP 服务器可用
-    if (updatedToolUseContext.options.refreshTools) {//如果在此期间mcp服务器连接上了，工具有百脑汇
-      const refreshedTools = updatedToolUseContext.options.refreshTools()
-      if (refreshedTools !== updatedToolUseContext.options.tools) {
-        updatedToolUseContext = {
-          ...updatedToolUseContext,
-          options: {
-            ...updatedToolUseContext.options,
-            tools: refreshedTools,
-          },
-        }
+  // Instrumentation: Track file change attachments after they're added
+  const fileChangeAttachmentCount = count(
+    toolResults,
+    tr =>
+      tr.type === 'attachment' && tr.attachment.type === 'edited_text_file',
+  )
+  // 在轮次之间刷新工具，以便新连接的 MCP 服务器可用
+  if (updatedToolUseContext.options.refreshTools) {//如果在此期间mcp服务器连接上了，工具有百脑汇
+    const refreshedTools = updatedToolUseContext.options.refreshTools()
+    if (refreshedTools !== updatedToolUseContext.options.tools) {
+      updatedToolUseContext = {
+        ...updatedToolUseContext,
+        options: {
+          ...updatedToolUseContext.options,
+          tools: refreshedTools,
+        },
       }
     }
-    const nextTurnCount = turnCount + 1
-    logForDebugging('Completed processing tool updates. Total tool results:', toolResults)
-    if (maxTurns && nextTurnCount > maxTurns) {//抛出最大轮数错误
-      yield createAttachmentMessage({
-        type: 'max_turns_reached',
-        maxTurns,
-        turnCount: nextTurnCount,
-      })
-      return { reason: 'max_turns', turnCount: nextTurnCount }
-    }
-    state = {
-      ...state,
-      autoCompactTracking: tracking,
-      messages:messagesForQuery.concat(assistantMessages,toolResults),
-      toolUseContext:updatedToolUseContext,
+  }
+  const nextTurnCount = turnCount + 1
+  logForDebugging('Completed processing tool updates. Total tool results:', toolResults)
+  if (maxTurns && nextTurnCount > maxTurns) {//抛出最大轮数错误
+    yield createAttachmentMessage({
+      type: 'max_turns_reached',
+      maxTurns,
       turnCount: nextTurnCount,
-    }
+    })
+    return { reason: 'max_turns', turnCount: nextTurnCount }
+  }
+  state = {
+    ...state,
+    autoCompactTracking: tracking,
+    messages:messagesForQuery.concat(assistantMessages,toolResults),
+    toolUseContext:updatedToolUseContext,
+    turnCount: nextTurnCount,
+    hasAttemptedReactiveCompact: false,
+    stopHookActive,
+  }
+
   }
 }

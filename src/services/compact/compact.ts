@@ -121,7 +121,7 @@ export async function compactConversation(
     context.setResponseLength?.(() => 0)
     context.onCompactProgress?.({ type: 'compact_start' })
 
-    const compactPrompt = getCompactPrompt(customInstructions)
+    const compactPrompt = getCompactPrompt(customInstructions)//组装压缩请求的prompt
     const summaryRequest = createUserMessage({//创建用户消息提示词
       content: compactPrompt,
     })
@@ -190,7 +190,7 @@ export async function compactConversation(
     preCompactReadFileState =
       undefined as unknown as typeof preCompactReadFileState
     const postCompactFileAttachments: AttachmentMessage[] = [
-      // ...fileAttachments,
+      ...fileAttachments,
     ]
     // Create the compact boundary marker and summary messages before the
     // event so we can compute the true resulting-context size.
@@ -496,14 +496,14 @@ export async function createPostCompactFileAttachments(
   readFileState: Record<string, { content: string; timestamp: number }>,
   toolUseContext: ToolUseContext,
   maxFiles: number,
-  preservedMessages: Message[] = [],
+  preservedMessages: Message[] = [],//基本为空
 ): Promise<AttachmentMessage[]> {
-  const preservedReadPaths = collectReadToolFilePaths(preservedMessages)//收集读取文件工具读取过的文件路径
-  const recentFiles = Object.entries(readFileState)
+  const preservedReadPaths = collectReadToolFilePaths(preservedMessages)//先扫描 `preservedMessages`，找出压缩后仍然保留的 Read 结果。
+  const recentFiles = Object.entries(readFileState)//筛选最近访问的文件 最多选择 `maxFiles` 个，
     .map(([filename, state]) => ({ filename, ...state }))
     .filter(
       file =>
-        !shouldExcludeFromPostCompactRestore(
+        !shouldExcludeFromPostCompactRestore(//如果有些关键的文件就排除掉
           file.filename,
         ) && !preservedReadPaths.has(expandPath(file.filename)),
     )

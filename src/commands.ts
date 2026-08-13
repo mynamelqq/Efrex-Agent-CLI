@@ -18,6 +18,10 @@ import status from './commands/status/index.js';
 import theme from './commands/theme/index.js';
 import mcp from './commands/mcp/index.js';
 import compact from './commands/compact/index.js';
+import { ContentBlockParam } from './package/message.js';
+import { EffortValue } from './utils/effort.js';
+import { ToolUseContext } from './Tool.js';
+import { SettingSource } from './utils/settings/constants.js';
 export const COMMANDS = memoize((): Command[] => [
   model,
   effort,
@@ -102,3 +106,30 @@ export const builtInCommandNames = memoize(
   (): Set<string> =>
     new Set(COMMANDS().flatMap(_ => [_.name, ...(_.aliases ?? [])])),
 )
+export type PromptCommand = {
+  type: 'prompt'
+  progressMessage: string
+  contentLength: number // Length of command content in characters (used for token estimation)
+  argNames?: string[]
+  allowedTools?: string[]
+  model?: string
+  source: SettingSource | 'builtin' | 'mcp' | 'plugin' | 'bundled'
+  disableNonInteractive?: boolean
+  // Base directory for skill resources (used to set CLAUDE_PLUGIN_ROOT environment variable for skill hooks)
+  skillRoot?: string
+  // Execution context: 'inline' (default) or 'fork' (run as sub-agent)
+  // 'inline' = skill content expands into the current conversation
+  // 'fork' = skill runs in a sub-agent with separate context and token budget
+  context?: 'inline' | 'fork'
+  // Agent type to use when forked (e.g., 'Bash', 'general-purpose')
+  // Only applicable when context is 'fork'
+  agent?: string
+  effort?: EffortValue
+  // Glob patterns for file paths this skill applies to
+  // When set, the skill is only visible after the model touches matching files
+  paths?: string[]
+  getPromptForCommand(
+    args: string,
+    context: ToolUseContext,
+  ): Promise<ContentBlockParam[]>
+}

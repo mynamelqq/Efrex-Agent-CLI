@@ -9,6 +9,7 @@ import { errorMessage } from './errors.js'
 import { sleep } from './sleep.js'
 import type { ThinkingConfig } from './effort.js'
 import { SystemAPIErrorMessage } from 'src/package/message.js'
+import { isClaudeAISubscriber } from './auth.js'
 const abortError = () => new APIUserAbortError()
 
 export interface RetryContext {
@@ -61,7 +62,13 @@ function shouldRetry529(querySource: QuerySource | undefined): boolean {
     querySource === undefined 
   )
 }
-
+function isOAuthTokenRevokedError(error: unknown): boolean {
+  return (
+    error instanceof APIError &&
+    error.status === 403 &&
+    (error.message?.includes('OAuth token has been revoked') ?? false)
+  )
+}
 export async function* withRetry<T>(
   getClient: () => Promise<OpenAI>,
   operation: (
@@ -367,7 +374,15 @@ function shouldRetry(error: APIError): boolean {
 
   // Note this is not a standard header.
   const shouldRetryHeader = error.headers?.get('x-should-retry')
-
+  // If the server explicitly says whether or not to retry, obey.
+  // For Max and Pro users, should-retry is true, but in several hours, so we shouldn't.
+  // Enterprise users can retry because they typically use PAYG instead of rate limits.
+  if (
+    shouldRetryHeader === 'true' &&
+    (!isClaudeAISubscriber() )
+  ) {
+    return true
+  }
 
   // Ants can ignore x-should-retry: false for 5xx server errors only.
   // For other status codes (401, 403, 400, 429, etc.), respect the header.
@@ -406,7 +421,10 @@ function shouldRetry(error: APIError): boolean {
   if (error.status===403) {
     return true
   }
-
+    // Retry on 403 "token revoked" (same refresh logic as 401, see above)
+  if (isOAuthTokenRevokedError(error)) {
+    return true
+  }
   // Retry internal errors.
   if (error.status && error.status >= 500) return true
 

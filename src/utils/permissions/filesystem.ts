@@ -39,6 +39,7 @@ import { createReadRuleSuggestion } from './PermissionUpdate.js'
 import { getRuleByContentsForToolName } from './permissions.js'
 
 import { PermissionRuleSource } from 'src/types/permissions.js'
+import { realpathSync } from 'fs'
 
 /**
  * Permission result for read permission for the specified tool & tool input
@@ -944,3 +945,71 @@ function rootPathForSource(source: PermissionRuleSource): string {
       return getSettingsRootPathForSource(source)
   }
 }
+
+/**
+ * Returns the user-specific Claude temp directory name.
+ * On Unix: 'claude-{uid}' to prevent multi-user permission conflicts
+ * On Windows: 'claude' (tmpdir() is already per-user)
+ */
+export function getClaudeTempDirName(): string {
+  if (getPlatform() === 'windows') {
+    return 'efrewew'
+  }
+  // 使用UID创建每用户目录，防止权限冲突
+  // 当多个用户共享同一个 /tmp 目录时
+  const uid = process.getuid?.() ?? 0
+  return `efrewew-${uid}`
+}
+
+/**
+ * Returns the Claude temp directory path with symlinks resolved.
+ * Uses TMPDIR env var if set, otherwise:
+ * - On Unix: /tmp/claude-{uid}/ (resolved to /private/tmp/claude-{uid}/ on macOS)
+ * - On Windows: {tmpdir}/claude/ (e.g., C:\Users\{user}\AppData\Local\Temp\claude\)
+ * This is a per-user temporary directory used by Claude Code for all temp files.
+ *
+ * NOTE: We resolve symlinks to ensure this path matches the resolved paths used
+ * in permission checks. On macOS, /tmp is a symlink to /private/tmp, so without
+ * resolution, paths like /tmp/claude-{uid}/... wouldn't match /private/tmp/claude-{uid}/...
+ */
+// Memoized: called per-tool from permission checks (yoloClassifier, sandbox-adapter)
+// and per-turn from BashTool prompt. Inputs (CLAUDE_CODE_TMPDIR env + platform) are
+// fixed at startup, and the realpath of the system tmp dir does not change mid-session.
+export const getClaudeTempDir = memoize(function getClaudeTempDir(): string {
+  const baseTmpDir =
+    process.env.TMPDIR ||
+    (getPlatform() === 'windows' ? tmpdir() : '/tmp')
+
+  // Resolve symlinks in the base temp directory (e.g., /tmp -> /private/tmp on macOS)
+  // This ensures the path matches resolved paths in permission checks
+  let resolvedBaseTmpDir = baseTmpDir
+  try {
+    resolvedBaseTmpDir = realpathSync(baseTmpDir)
+  } catch {
+    // If resolution fails, use the original path
+  }
+
+  return join(resolvedBaseTmpDir, getClaudeTempDirName()) + sep//tmpdir()/efrewew-{uid}/ on Unix, tmpdir()/efrewew/ on Windows
+})
+/**
+ * 捆绑技能文件提取的根目录（请参阅bundledSkills.ts）。
+ *
+ * 安全性：每个进程的随机数是这里的承载防御。
+ * 所有其他路径组件（uid、版本、技能名称、文件密钥）都是公开的
+ * 知识，因此如果没有它，本地攻击者可以在
+ * 共享/tmp -粘性位防止删除，而不是创建 -以及
+ * 符号链接中间目录（O_NOFOLLOW 仅检查最终目录
+ * 组件）或拥有父目录和交换文件内容后写入提示
+ * 通过读取允许列表注入。 diskOutput.ts 从中获取相同的属性
+ * 其路径中的会话 ID UUID。
+ *
+ * 已记忆，以便提取写入和权限检查一致
+ * 进程生命周期的路径。版本范围内的过时提取
+ * 其他二进制文件不属于允许列表。
+ */
+export const getBundledSkillsRoot = memoize(
+  function getBundledSkillsRoot(): string {
+    const nonce = randomBytes(16).toString('hex')
+    return join(getClaudeTempDir(), 'bundled-skills', MACRO.VERSION, nonce)
+  },
+)

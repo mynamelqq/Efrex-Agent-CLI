@@ -74,3 +74,4 @@ assets/img/.DS_Store
 AGENTS.md
 dist/
 fixtures/
+.firecrawl/
