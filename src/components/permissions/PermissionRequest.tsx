@@ -7,20 +7,24 @@ import type {
 	PermissionUpdate
 } from 'src/types/permissions.js';
 import * as React from 'react';
+import { ASK_USER_QUESTION_TOOL_NAME } from 'src/tools/AskUserQuestionTool/prompt.js';
 import { basename } from 'path';
 import { Box, Text, useInput, useWindowSize } from '../../ink.js';
+
 import { stringWidth } from '../../ink/stringWidth.js';
 import { getCwd } from 'src/utils/cwd.js';
 import { FileToolPermissionPreview } from './FileToolPermissionPreview.js';
 import { getDisplayPath } from 'src/utils/file.js';
 import { BashPermissionRequest } from './BashPermissionRequest.js';
 import { PowerShellPermissionRequest } from './PowerShellPermissionRequest.js';
+import { AskUserQuestionPermissionRequest } from './AskUserQuestionPermissionRequest/AskUserQuestionPermissionRequest.js';
 
 export type PermissionRequestProps<Input extends AnyObject = AnyObject> = {
 	toolUseConfirm: ToolUseConfirm<Input>;
 	toolUseContext: ToolUseContext;
 	onDone(): void;
 	onReject(): void;
+	onTrustSession?(toolUseID: string): void;
 	verbose: boolean;
 	workerBadge?: unknown;
 	currentMessageCount?: number;
@@ -351,7 +355,6 @@ function getToolPresentation(
 			isDangerous: false
 		};
 	}
-
 	if (toolName === 'Read' || toolName === 'glob' || toolName === 'Grep') {
 		return {
 			toolLabel: toolName === 'glob' ? 'Glob' : toolName,
@@ -507,7 +510,8 @@ export function PermissionRequest({
 	toolUseContext,
 	onDone,
 	onReject,
-	currentMessageCount
+	currentMessageCount,
+	onTrustSession
 }: PermissionRequestProps): React.ReactNode {
 	if (toolUseConfirm.tool.name === 'Bash') {
 		return (
@@ -516,6 +520,7 @@ export function PermissionRequest({
 				toolUseContext={toolUseContext}
 				onDone={onDone}
 				onReject={onReject}
+				onTrustSession={onTrustSession}
 				verbose={false}
 				currentMessageCount={currentMessageCount}
 			/>
@@ -528,6 +533,23 @@ export function PermissionRequest({
 	) {
 		return (
 			<PowerShellPermissionRequest
+				toolUseConfirm={toolUseConfirm}
+				toolUseContext={toolUseContext}
+				onDone={onDone}
+			onReject={onReject}
+			onTrustSession={onTrustSession}
+				verbose={false}
+				currentMessageCount={currentMessageCount}
+			/>
+		);
+	}
+
+	// AskUserQuestion uses the permission queue only as a transport for an
+	// interactive prompt. It is not a permission decision, so bypass the
+	// generic allow/deny card entirely.
+	if (toolUseConfirm.tool.name === ASK_USER_QUESTION_TOOL_NAME) {
+		return (
+			<AskUserQuestionPermissionRequest
 				toolUseConfirm={toolUseConfirm}
 				toolUseContext={toolUseContext}
 				onDone={onDone}
@@ -591,8 +613,9 @@ export function PermissionRequest({
 				mode: 'bypassPermissions'
 			}
 		}));
+		onTrustSession?.(toolUseConfirm.toolUseID);
 		allow();
-	}, [allow, toolUseContext]);
+	}, [allow, onTrustSession, toolUseConfirm.toolUseID, toolUseContext]);
 
 	const bypassAvailable =
 		toolUseContext.getAppState().toolPermissionContext

@@ -248,6 +248,12 @@ export type Tool<
 			isTranscriptMode?: boolean;
 		}
 	): React.ReactNode;
+	  /**
+	 * 当 true 时，该工具被延迟（使用 defer_loading: true 发送）并且需要
+	 * ToolSearch 在调用之前要使用。
+	 */
+	readonly shouldDefer?: boolean,
+	requiresUserInteraction?(): boolean
 	/**
 	 * Optional. When omitted, no progress UI is shown while the tool runs.
 	 */
@@ -294,10 +300,10 @@ export type Tool<
     isList?: boolean
   },
     /**
-   * Returns true when the non-verbose rendering of this output is truncated
-   * (i.e., clicking to expand would reveal more content). Gates
-   * click-to-expand in fullscreen — only messages where verbose actually
-   * shows more get a hover/click affordance. Unset means never truncated.
+   * 当此输出的非详细呈现被截断时返回 true
+   * （即，单击展开将显示更多内容）。盖茨
+   * 单击以全屏展开 -仅显示实际上很详细的消息
+   * 显示更多获得悬停/点击可供性。未设置意味着从未被截断。
    */
   isResultTruncated?(output: Output): boolean
 };

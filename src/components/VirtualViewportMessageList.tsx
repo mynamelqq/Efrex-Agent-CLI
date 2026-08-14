@@ -7,7 +7,7 @@ import { useVirtualScroll } from '../hooks/useVirtualScroll.js';
 import { OffscreenFreeze } from './OffscreenFreeze.js';
 import { stringWidth } from '../ink/stringWidth.js';
 import chalk from 'chalk';
-import MarkdownText from './MarkdownText.js';
+import MarkdownText, {containsMarkdownTable} from './MarkdownText.js';
 
 type Props = {
 	messages: ViewportMessage[];
@@ -78,6 +78,10 @@ function shouldInsertSpacer(
 		currentMessage.toolDisplayStyle !== 'use'
 	) {
 		return false;
+	}
+
+	if (previousMessage.isCollapsedToolGroup) {
+		return true;
 	}
 
 	return previousMessage.role !== 'meta';
@@ -162,7 +166,7 @@ function renderMessageRow(
 					flexShrink={1}
 					width={Math.max(1, width - 3)}
 				>
-					{message.content ? (
+					{message.content && !containsMarkdownTable(message.text) ? (
 						message.content
 					) : (
 						<MarkdownText text={message.text || ' '} width={Math.max(8, width - 3)} />
@@ -232,6 +236,9 @@ function getToolPrefix(
 	message: ViewportMessage,
 	blinkOn: boolean
 ): { toolPrefix: string; prefixColor: 'redBright' | 'cyanBright' | 'gray' } {
+	if (message.commandType === 'interrupt') {
+		return { toolPrefix: chalk.gray('⎿  '), prefixColor: 'gray' };
+	}
 	const prefixColor =
 		message.toolDisplayStyle === 'use'
 			? message.toolPhase === 'error'

@@ -64,13 +64,9 @@ function getShimmerSegments(
 		const nextCursor = cursor + width;
 		const intersects = nextCursor > shimmerStart && cursor < shimmerEnd;
 
-		if (intersects) {
-			shimmer.push(grapheme);
-		} else if (nextCursor <= shimmerStart) {
-			before.push(grapheme);
-		} else {
-			after.push(grapheme);
-		}
+		if (intersects) shimmer.push(grapheme);
+		else if (nextCursor <= shimmerStart) before.push(grapheme);
+		else after.push(grapheme);
 
 		cursor = nextCursor;
 	}
@@ -135,23 +131,21 @@ export function StatusAnimationRow({
 	const textColor =
 		isRetry
 			? 'ansi:yellow'
-			: statusKind === 'compact'
+		: statusKind === 'compact'
 			? accentColor
 			: statusMode === 'requesting'
-				? 'ansi:blueBright'
+				? 'gray'
 				: 'gray';
 	// Elapsed time display
 	const elapsedText = formatDuration(elapsedMs, { hideTrailingZeros: true });
-	const visibleStatusText = isThinking
-		? `${statusText}(${elapsedText} ~ thinking with ${thinkingEffort ?? 'medium'} effort)`
-		: statusText;
-	const statusMessageWidth = stringWidth(visibleStatusText);
+	const effortText = thinkingEffort ?? 'medium';
+	const statusMessageWidth = stringWidth(statusText);
 	const glimmerCycleLength = statusMessageWidth + GLIMMER_PAD_COLUMNS * 2;
 	const cyclePosition =
 		glimmerCycleLength > 0 ? Math.floor(elapsedMs / glimmerSpeed) : 0;
 	const glimmerIndex =
 		(cyclePosition % glimmerCycleLength) - GLIMMER_PAD_COLUMNS;
-	const segments = getShimmerSegments(visibleStatusText, glimmerIndex);
+	const segments = getShimmerSegments(statusText, glimmerIndex);
 
 	const toolCountText =
 		toolCount && toolCount > 0
@@ -191,9 +185,7 @@ export function StatusAnimationRow({
 					>
 						<Text color="gray">{segments.before}</Text>
 						{segments.shimmer ? (
-							<Text color="white" bold>
-								{segments.shimmer}
-							</Text>
+							<Text color="white" bold>{segments.shimmer}</Text>
 						) : null}
 						<Text color="gray">{segments.after}</Text>
 						<Text color="ansi:blackBright">
@@ -222,9 +214,7 @@ export function StatusAnimationRow({
 					>
 						<Text color={textColor}>{segments.before}</Text>
 						{segments.shimmer ? (
-							<Text color={accentColor} bold>
-								{segments.shimmer}
-							</Text>
+							<Text color={accentColor} bold>{segments.shimmer}</Text>
 						) : null}
 						<Text color={textColor}>{segments.after}</Text>
 						{!isThinking && <Text color="ansi:blackBright">{' ('}</Text>}
@@ -239,6 +229,11 @@ export function StatusAnimationRow({
 						>
 							{!isThinking && elapsedText}
 						</Text>
+						{isThinking ? (
+							<Text color="ansi:blackBright">
+								{' ('}{elapsedText}{' · '}{effortText}{')'}
+							</Text>
+						) : null}
 						{toolCountText ? (
 							<>
 								<Text color="ansi:blackBright"> · </Text>

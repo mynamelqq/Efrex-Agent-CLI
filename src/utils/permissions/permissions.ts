@@ -338,6 +338,9 @@ export const hasPermissionsToUseTool: CanUseToolFn = async (
         message: DONT_ASK_REJECT_MESSAGE(tool.name),
       }
     }
+    if (tool.requiresUserInteraction?.() && result.behavior === 'ask') {
+      return result
+    }
     if (
       result.decisionReason?.type === 'safetyCheck' &&
       !result.decisionReason.classifierApprovable
@@ -450,6 +453,13 @@ async function hasPermissionsToUseToolInner(
 
   // 1d. Tool implementation denied permission
   if (toolPermissionResult?.behavior === 'deny') {//如果查询访问权限不对，直接拒绝
+    return toolPermissionResult
+  }
+  // 1e. Tool requires user interaction even in bypass mode
+  if (
+    tool.requiresUserInteraction?.() &&
+    toolPermissionResult?.behavior === 'ask'
+  ) {
     return toolPermissionResult
   }
 

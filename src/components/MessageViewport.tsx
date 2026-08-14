@@ -2,7 +2,7 @@ import React from 'react';
 import {Box, Text} from '../ink.js';
 import chalk from 'chalk';
 import {stringWidth} from '../ink/stringWidth.js';
-import MarkdownText from './MarkdownText.js';
+import MarkdownText, {containsMarkdownTable} from './MarkdownText.js';
 import { OffscreenFreeze } from './OffscreenFreeze.js';
 import MessageHeader from './MessageHeader.js';
 import WelcomeHeader, { type WelcomeHeaderProps } from './WelcomeHeader.js';
@@ -18,7 +18,8 @@ export type ViewportMessage = {
   text: string;
   content?: React.ReactNode;
   toolPhase?: 'call' | 'done' | 'error';
-  toolDisplayStyle?: 'use' | 'result' | 'progress';
+	toolDisplayStyle?: 'use' | 'result' | 'progress';
+	commandType?: 'slash' | 'bash' | 'interrupt';
   toolUseId?: string;
   animatePrefix?: 'blink';
   tone?: 'error';
@@ -28,6 +29,8 @@ export type ViewportMessage = {
   commandType?: 'slash' | 'bash';
   /** Stable text representation of the tool call (without progress updates) */
   baseText?: string;
+  /** Meta-rendered row that participates in tool-block vertical spacing. */
+  isCollapsedToolGroup?: boolean;
 };
 
 type Props = {
@@ -157,6 +160,7 @@ const ViewportMessageRow = React.memo(function ViewportMessageRow({
 	previous.message.toolPhase === next.message.toolPhase &&
 	previous.message.toolDisplayStyle === next.message.toolDisplayStyle &&
 	previous.message.toolUseId === next.message.toolUseId &&
+	previous.message.isCollapsedToolGroup === next.message.isCollapsedToolGroup &&
 	previous.message.animatePrefix === next.message.animatePrefix &&
 	previous.previousMessage?.id === next.previousMessage?.id &&
 	previous.previousMessage?.role === next.previousMessage?.role &&
@@ -190,6 +194,10 @@ function shouldInsertViewportSpacer(
 		return false;
 	}
 
+	if (previousMessage.isCollapsedToolGroup) {
+		return true;
+	}
+
 	if (previousMessage.role === 'meta') {
 		return false;
 	}
@@ -216,7 +224,9 @@ function renderMessageNode(
     );
   }
 
-  if (!message.content) {
+  // Assistant text must reach MarkdownText below. The plain-string fast path
+  // strips Markdown structure and would render table separators verbatim.
+  if (!message.content && message.role !== 'assistant') {
     return renderMessage(message, width, blinkOn, variant).map((line, index) => (
       <Text key={`${message.id}-${index}`} wrap="truncate-end">
         {line || ' '}
@@ -294,7 +304,7 @@ function renderMessageNode(
           </Text>
         </Box>
         <Box flexDirection="column" flexGrow={1} flexShrink={1} width={Math.max(1, width - 3)}>
-          {message.content ? (
+          {message.content && !containsMarkdownTable(message.text) ? (
             message.content
           ) : (
             <MarkdownText text={message.text} width={Math.max(8, width - 3)} />
@@ -420,6 +430,9 @@ function getToolPrefix(
   const cyan = (value: string) => useChalk ? chalk.cyanBright(value) : value;
   const red = (value: string) => useChalk ? chalk.redBright(value) : value;
   const gray = (value: string) => useChalk ? chalk.gray(value) : value;
+	if (message.commandType === 'interrupt') {
+		return { toolPrefix: gray('⎿  '), prefixColor: 'gray' };
+	}
 
   if (message.toolDisplayStyle === 'use') {
     if (message.toolPhase === 'call' && message.animatePrefix === 'blink') {

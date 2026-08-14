@@ -3,16 +3,22 @@ import { GlobTool } from './tools/GlobTool/GlobTool'
 import { Tool, ToolPermissionContext, Tools } from './Tool'
 import { FileReadTool } from './tools/FileReadTool/FileReadTool'
 import { GrepTool } from './tools/GrepTool/GrepTool'
+import { PowerShellTool } from './tools/PowerShellTool/PowerShellTool'
 import { BashTool } from './tools/BashTool/BashTool'
 import { FileWriteTool } from './tools/FileWriteTool/FileWriteTool'
 import { FileEditTool } from './tools/FileEditTool/FileEditTool'
 import { isEnvTruthy } from './utils/envUtils'
+import { AskUserQuestionTool } from './tools/AskUserQuestionTool/AskUserQuestionTool'
 import { uniqBy } from 'lodash'
 export function getAllBaseTools():Tools{
     return [
-        BashTool,
-        //PowerShellTool
-        GlobTool,GrepTool,FileEditTool,FileReadTool,FileWriteTool
+        // BashTool,
+        PowerShellTool,
+        // GlobTool,GrepTool,
+        // FileEditTool,
+        FileReadTool,
+      AskUserQuestionTool,
+        // FileWriteTool
     ]//GlobTool,GrepTool,FileReadTool,FileEditTool,BashTool,,WebSearchTool,FileWriteTool
 }
 export type ShellProgress = any

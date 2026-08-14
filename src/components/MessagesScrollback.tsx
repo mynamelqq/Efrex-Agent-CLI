@@ -4,7 +4,7 @@ import { Box, Text } from '../ink.js';
 import type { ScrollBoxHandle } from '../ink/components/ScrollBox.js';
 import { stringWidth } from '../ink/stringWidth.js';
 import type { ViewportMessage } from './MessageViewport.js';
-import MarkdownText from './MarkdownText.js';
+import MarkdownText, {containsMarkdownTable} from './MarkdownText.js';
 import { OffscreenFreeze } from './OffscreenFreeze.js';
 import MessageHeader from './MessageHeader.js';
 import VirtualViewportMessageList from './VirtualViewportMessageList.js';
@@ -163,7 +163,7 @@ function renderMessageRow(
 					flexShrink={1}
 					width={Math.max(1, width - 3)}
 				>
-					{message.content ? (
+					{message.content && !containsMarkdownTable(message.text) ? (
 						message.content
 					) : (
 						<MarkdownText text={message.text || ' '} width={Math.max(8, width - 3)} />

@@ -182,6 +182,11 @@ function isTableStart(lines: string[], index: number): boolean {
   return isTableRow(lines[index] ?? '') && isTableSeparator(lines[index + 1] ?? '');
 }
 
+export function containsMarkdownTable(markdown: string): boolean {
+  const lines = markdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  return lines.some((_, index) => isTableStart(lines, index));
+}
+
 function isTableRow(line: string): boolean {
   return line.includes('|') && splitTableRow(line).length >= 2;
 }

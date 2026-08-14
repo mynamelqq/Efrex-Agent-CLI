@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Box, Text, useInput } from '../ink.js';
 import MarkdownText from './MarkdownText.js';
 import { OffscreenFreeze } from './OffscreenFreeze.js';
@@ -7,11 +7,9 @@ import type { ViewportMessage } from './MessageViewport.js';
 // ─── Constants ──────────────────────────────────────────────────────
 
 const LONG_CONTENT_THRESHOLD = 20;
-const TOOL_RESULT_PREVIEW_LINES = 5;
-
 const BRAND_COLOR = '#4fd1c5';
 const TOOL_COLOR = '#58a6ff';
-const TOOL_DONE_COLOR = '#3fb950';
+const TOOL_DONE_COLOR = '#6e7681';
 const TOOL_ERROR_COLOR = '#f85149';
 const THINKING_COLOR = '#6e7681';
 const META_COLOR = '#484f58';
@@ -47,15 +45,13 @@ function truncateText(text: string, maxLength: number): string {
 	return text.slice(0, maxLength - 1) + '…';
 }
 
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function countTextLines(text: string, _width: number): number {
 	if (!text) return 0;
 	return text.split('\n').length;
-}
-
-function getToolResultPreviewLines(text: string, maxLines: number): string[] {
-	if (!text) return [];
-	const lines = text.split('\n').filter(l => l.trim().length > 0);
-	return lines.slice(0, maxLines);
 }
 
 /**
@@ -140,6 +136,32 @@ function getToolLabel(message: ViewportMessage): string {
 	// Fallback: first word of text
 	const firstWord = message.text.split(/\s+/)[0] || 'tool';
 	return firstWord;
+}
+
+function getToolSubject(message: ViewportMessage, label: string): string {
+	const lines = (message.baseText || message.text)
+		.split('\n')
+		.map(line => line.trim())
+		.filter(Boolean);
+	const normalizedLabel = label.toLowerCase();
+	const candidate = lines.find(line => {
+		const normalized = line.toLowerCase();
+		return !(
+			normalized === normalizedLabel ||
+			normalized === `calling ${normalizedLabel}…` ||
+			normalized === `called ${normalizedLabel}` ||
+			normalized === `failed ${normalizedLabel}`
+		);
+	});
+
+	if (!candidate) return '';
+	return truncateText(
+		candidate.replace(
+			new RegExp(`^${escapeRegExp(label)}\\s*[:·—-]?\\s*`, 'i'),
+			''
+		),
+		72
+	);
 }
 
 function getStatusLabel(block: Extract<TranscriptBlock, { kind: 'tool' }>): string {
@@ -314,14 +336,10 @@ function AssistantBlock({
 				flexShrink={1}
 				width={contentWidth}
 			>
-				{block.message.content ? (
-					block.message.content
-				) : (
-					<MarkdownText
-						text={block.message.text}
-						width={contentWidth}
-					/>
-				)}
+				<MarkdownText
+					text={block.message.text}
+					width={contentWidth}
+				/>
 			</Box>
 		</Box>
 	);
@@ -331,15 +349,16 @@ function ToolCard({
 	block,
 	width,
 	expanded,
-	onToggle
+	isLast
 }: {
 	block: Extract<TranscriptBlock, { kind: 'tool' }>;
 	width: number;
 	expanded: boolean;
-	onToggle: () => void;
+	isLast: boolean;
 }) {
-	const contentWidth = Math.max(1, width - 5);
+	const contentWidth = Math.max(1, width - 4);
 	const label = getToolLabel(block.callMessage);
+	const subject = getToolSubject(block.callMessage, label);
 	const status = getStatusLabel(block);
 	const statusColor = getStatusColor(block);
 	const isError =
@@ -412,70 +431,39 @@ function ToolCard({
 		) : null;
 	}, [expanded, block, resultText, contentWidth]);
 
-	// Preview lines for collapsed long content
-	const previewLines = useMemo(() => {
-		if (expanded || !canCollapse) return null;
-		const lines = getToolResultPreviewLines(
-			resultText,
-			TOOL_RESULT_PREVIEW_LINES
-		);
-		if (lines.length === 0) return null;
-
-		return (
-			<Box flexDirection="column" paddingLeft={2} width={contentWidth}>
-				{lines.map((line, i) => (
-					<Text key={i} color="#6e7681" wrap="truncate-end">
-						{truncateText(line, contentWidth)}
-					</Text>
-				))}
-			</Box>
-		);
-	}, [expanded, canCollapse, resultText, contentWidth]);
-
 	return (
 		<OffscreenFreeze>
 			<Box flexDirection="column" width={width}>
-				{/* Card header */}
 				<Box flexDirection="row" width={width}>
-					<Box flexShrink={0} width={2}>
-						<Text color={TOOL_COLOR}>{'┌─'}</Text>
+					<Box flexShrink={0} width={4}>
+						<Text color={TOOL_COLOR}>{isLast ? '└─ ' : '├─ '}</Text>
 					</Box>
-					<Box flexGrow={1} flexShrink={1}>
-						<Text color={TOOL_COLOR} bold>
-							{' '}
+					<Box flexGrow={1} flexShrink={1} width={contentWidth}>
+						<Text color={statusColor}>{statusIcon} </Text>
+						<Text color={isRunning ? TOOL_COLOR : '#c9d1d9'} bold>
 							{label}
 						</Text>
-						<Text color={META_COLOR}>{' ─'}</Text>
-						<Text color={statusColor}>
-							{' '}
-							{statusIcon} {status}
-						</Text>
+						{subject ? (
+							<Text color="#8b949e">
+								{'  '}
+								{subject}
+							</Text>
+						) : null}
+						{status ? (
+							<Text color={statusColor}>
+								{'  '}
+								{status}
+							</Text>
+						) : null}
 						{canCollapse ? (
 							<Text color={META_COLOR}>
-								{' '}
+								{'  '}
 								{expanded ? '[−]' : '[+]'}
 							</Text>
 						) : null}
 					</Box>
 				</Box>
-
-				{/* Collapsed preview */}
-				{previewLines}
-
-				{/* Expanded full content */}
 				{expandedContent}
-
-				{/* Card footer */}
-				<Box flexDirection="row" width={width}>
-					<Box flexShrink={0} width={2}>
-						<Text color={TOOL_COLOR}>{'└─'}</Text>
-					</Box>
-					<Box flexGrow={1}>
-						<Text color={META_COLOR}>
-							{'─'.repeat(Math.max(1, width - 4))}
-						</Text>
-					</Box>
-				</Box>
 			</Box>
 		</OffscreenFreeze>
 	);
@@ -630,26 +618,21 @@ function shouldInsertBlockSpacer(
 	if (current.kind === 'meta') return false;
 	// No spacer after meta
 	if (prev.kind === 'meta') return false;
-	// No spacer between tool call and its result (they're already in one card)
-	return true;
+	// Tool activity is a dense list. Space only separates semantic roles.
+	return prev.kind !== current.kind;
+}
+
+function getSectionLabel(block: TranscriptBlock): string | null {
+	if (block.kind === 'user') return 'USER';
+	if (block.kind === 'assistant') return 'ASSISTANT';
+	if (block.kind === 'tool') return 'AGENT ACTIVITY';
+	return null;
 }
 
 // ─── Main Component ─────────────────────────────────────────────────
 
 function TranscriptViewport({ messages, width }: Props): React.ReactNode {
 	const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
-
-	const toggleBlock = useCallback((key: string) => {
-		setExpandedKeys(prev => {
-			const next = new Set(prev);
-			if (next.has(key)) {
-				next.delete(key);
-			} else {
-				next.add(key);
-			}
-			return next;
-		});
-	}, []);
 
 	const blocks = useMemo(() => processMessagesIntoBlocks(messages), [messages]);
 
@@ -680,10 +663,21 @@ function TranscriptViewport({ messages, width }: Props): React.ReactNode {
 			{blocks.map((block, index) => {
 				const prevBlock = blocks[index - 1];
 				const spacer = shouldInsertBlockSpacer(prevBlock, block);
+				const sectionLabel = getSectionLabel(block);
+				const showSectionLabel = sectionLabel !== (prevBlock
+					? getSectionLabel(prevBlock)
+					: null);
+				const isLastTool =
+					block.kind === 'tool' && blocks[index + 1]?.kind !== 'tool';
 
 				return (
 					<Box key={`tb-${index}`} flexDirection="column" width="100%">
 						{spacer ? <Text>{' '}</Text> : null}
+						{showSectionLabel && sectionLabel ? (
+							<Text color={META_COLOR} bold>
+								{sectionLabel}
+							</Text>
+						) : null}
 						{block.kind === 'user' && (
 							<UserBlock block={block} width={width} />
 						)}
@@ -695,7 +689,7 @@ function TranscriptViewport({ messages, width }: Props): React.ReactNode {
 								block={block}
 								width={width}
 								expanded={expandedKeys.has(block.blockKey)}
-								onToggle={() => toggleBlock(block.blockKey)}
+								isLast={isLastTool}
 							/>
 						)}
 						{block.kind === 'command' && (

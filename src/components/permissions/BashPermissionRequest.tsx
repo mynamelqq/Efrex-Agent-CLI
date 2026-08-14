@@ -115,6 +115,7 @@ export function BashPermissionRequest({
 	toolUseContext,
 	onDone,
 	onReject,
+	onTrustSession,
 	currentMessageCount = 0
 }: PermissionRequestProps): React.ReactNode {
 	void currentMessageCount;
@@ -168,8 +169,9 @@ export function BashPermissionRequest({
 				mode: 'bypassPermissions'
 			}
 		}));
+		onTrustSession?.(toolUseConfirm.toolUseID);
 		allow();
-	}, [allow, toolUseContext]);
+	}, [allow, onTrustSession, toolUseConfirm.toolUseID, toolUseContext]);
 
 	const bypassAvailable =
 		toolUseContext.getAppState().toolPermissionContext

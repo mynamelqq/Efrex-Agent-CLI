@@ -43,7 +43,7 @@ export async function resolveHookPermissionDecision(
   decision: PermissionDecision
   input: Record<string, unknown>
 }> {
-  const requiresInteraction = false
+  const requiresInteraction = tool.requiresUserInteraction?.()
   const requireCanUseTool = true//toolUseContext.requireCanUseTool
 
   if (hookPermissionResult?.behavior === 'allow') {

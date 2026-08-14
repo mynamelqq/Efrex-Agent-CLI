@@ -12,7 +12,7 @@ import type {
   ChatCompletionToolMessageParam,
 } from 'openai/resources/chat/completions'
 import type { CompletionUsage } from 'openai/resources'
-import { BetaCacheCreation, BetaIterationsUsage, BetaServerToolUsage } from 'src/types/message'
+import { BetaCacheCreation, BetaIterationsUsage, BetaServerToolUsage, CollapsedReadSearchGroup } from 'src/types/message'
 export type MessageType =
   | 'user'
   | 'assistant'
@@ -33,8 +33,8 @@ export type BetaTool = {
 export type RenderableMessage =
   | AssistantMessage
   | UserMessage
-  | (Message & { type: 'system' })
-  | (Message & {
+  | (import('packages/@ant/model-provider/src').Message & { type: 'system' })
+  | (import('packages/@ant/model-provider/src').Message & {
       type: 'attachment'
       attachment: {
         type: string
@@ -42,8 +42,9 @@ export type RenderableMessage =
         [key: string]: unknown
       }
     })
-  | (Message & { type: 'progress' })
-
+  | (import('packages/@ant/model-provider/src').Message & { type: 'progress' })
+  | import('packages/@ant/model-provider/src').GroupedToolUseMessage
+  | CollapsedReadSearchGroup
 
 export type BetaToolUnion = BetaTool
 export interface ToolResultBlockParam {

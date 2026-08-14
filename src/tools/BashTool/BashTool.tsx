@@ -30,6 +30,7 @@ import { ensureToolResultsDir,getToolResultPath } from 'src/utils/toolResultStor
 import { stripEmptyLines } from './utils';
 import { PermissionRequest } from 'src/components/permissions/PermissionRequest';
 import { BashProgress } from 'src/tools';
+import { isOutputLineTruncated } from 'src/utils/terminal';
 export function getDefaultTimeoutMs(): number {
   return getDefaultBashTimeoutMs()
 }
@@ -644,6 +645,9 @@ export const BashTool = buildTool({
     return isSearchOrReadBashCommand(parsed.data.command);
   },
   renderToolUseProgressMessage:renderToolUseProgressMessage,
+  isResultTruncated(output: Out): boolean {
+    return isOutputLineTruncated(output.stdout) || isOutputLineTruncated(output.stderr);
+  },
 } satisfies ToolDef<InputSchema, Out>);
 
 

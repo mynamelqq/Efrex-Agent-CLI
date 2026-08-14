@@ -485,7 +485,9 @@ export function resetCostState(): void {
   STATE.modelUsage = {}
   STATE.promptId = null
 }
-
+export function getQuestionPreviewFormat(): 'markdown' | 'html' | undefined {
+  return STATE.questionPreviewFormat
+}
 export function getLastMainRequestId(): string | undefined {
   return STATE.lastMainRequestId
 }

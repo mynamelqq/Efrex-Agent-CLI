@@ -1,9 +1,40 @@
 // File generated from our OpenAPI spec by Stainless. See CONTRIBUTING.md for details.
 
 
-import { Message } from 'src/package/message';
-
-
+import { UUID } from 'crypto';
+import { AssistantMessage, Message } from 'src/package/message';
+// CollapsibleMessage is used by the main project's CollapsedReadSearchGroup
+import { CollapsibleMessage } from 'packages/@ant/model-provider/src/types/message';
+export type NormalizedAssistantMessage<T = unknown> = AssistantMessage
+export type CollapsedReadSearchGroup = {
+  type: 'collapsed_read_search'
+  uuid: UUID
+  timestamp?: unknown
+  searchCount: number
+  readCount: number
+  listCount: number
+  replCount: number
+  memorySearchCount: number
+  memoryReadCount: number
+  memoryWriteCount: number
+  readFilePaths: string[]
+  searchArgs: string[]
+  latestDisplayHint?: string
+  messages: CollapsibleMessage[]
+  displayMessage: CollapsibleMessage
+  mcpCallCount?: number
+  mcpServerNames?: string[]
+  bashCount?: number
+  gitOpBashCount?: number
+  pushes?: { branch: string }[]
+  hookTotalMs?: number
+  hookCount?: number
+  relevantMemories?: { path: string; content: string; mtimeMs: number }[]
+  teamMemorySearchCount?: number
+  teamMemoryReadCount?: number
+  teamMemoryWriteCount?: number
+  [key: string]: unknown
+}
 
 
 

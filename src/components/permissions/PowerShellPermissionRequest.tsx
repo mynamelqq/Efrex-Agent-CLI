@@ -76,6 +76,7 @@ export function PowerShellPermissionRequest({
 	toolUseContext,
 	onDone,
 	onReject,
+	onTrustSession,
 	currentMessageCount = 0
 }: PermissionRequestProps): React.ReactNode {
 	const { columns } = useWindowSize();
@@ -126,8 +127,9 @@ export function PowerShellPermissionRequest({
 				mode: 'bypassPermissions'
 			}
 		}));
+		onTrustSession?.(toolUseConfirm.toolUseID);
 		allow();
-	}, [allow, toolUseContext]);
+	}, [allow, onTrustSession, toolUseConfirm.toolUseID, toolUseContext]);
 
 	const bypassAvailable =
 		toolUseContext.getAppState().toolPermissionContext

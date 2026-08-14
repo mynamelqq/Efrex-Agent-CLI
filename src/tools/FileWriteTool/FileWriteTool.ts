@@ -36,6 +36,9 @@ import {
 import { gitDiffSchema, hunkSchema } from '../FileEditTool/types.js'
 import { ToolResultBlockParam } from 'src/package/message'
 import { tr } from 'zod/v4/locales'
+import { Out } from '../PowerShellTool/PowerShellTool'
+import { isOutputLineTruncated } from 'src/utils/terminal'
+import output from 'packages/@ant/ink/src/core/output'
 const inputSchema = lazySchema(() =>
   z.strictObject({
     file_path: z
@@ -265,6 +268,7 @@ export const FileWriteTool = buildTool({
       data,
     }
   },
+
   mapToolResultToToolResultBlockParam({ filePath, type }, toolUseID) {
     switch (type) {
       case 'create':
@@ -298,4 +302,5 @@ export const FileWriteTool = buildTool({
   getPath(input): string {
     return input.file_path
   },
+
 })

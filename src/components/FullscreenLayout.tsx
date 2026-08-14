@@ -1,7 +1,4 @@
-import React, {
-	type ReactNode,
-	type RefObject
-} from 'react';
+import React, { type ReactNode, type RefObject } from 'react';
 import { Box } from '../ink.js';
 import type { ScrollBoxHandle } from '../ink/components/ScrollBox.js';
 import ScrollBox from '../ink/components/ScrollBox.js';
@@ -36,7 +33,12 @@ export function FullscreenLayout({
 	}
 
 	return (
-		<Box flexDirection="column" height="100%" width="100%" overflow="hidden">
+		<Box
+			flexDirection="column"
+			height="100%"
+			width="100%"
+			overflow="hidden"
+		>
 			{top ? (
 				<Box flexDirection="column" flexShrink={0} width="100%">
 					{top}
@@ -48,7 +50,12 @@ export function FullscreenLayout({
 				flexShrink={1}
 				overflow="hidden"
 			>
-				<Box flexDirection="column" flexGrow={1} flexShrink={1} overflow="hidden">
+				<Box
+					flexDirection="column"
+					flexGrow={1}
+					flexShrink={1}
+					overflow="hidden"
+				>
 					<ScrollBox
 						ref={scrollRef}
 						flexGrow={1}

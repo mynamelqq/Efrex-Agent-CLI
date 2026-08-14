@@ -1,11 +1,17 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState
+} from 'react';
 import chalk from 'chalk';
 // import { useMainLoopModel } from './hooks/useMainLoopModel.js';
 import { Command, getCommandName } from './types/command.js';
 import { restoreSessionStateFromLog } from './utils/sessionRestore.js';
-import {cwd}from "process"
+import { cwd } from 'process';
 import { useQueueProcessor } from './hooks/useQueueProcessor.js';
-import {getCommandQueueLength} from './utils/messageQueueManager.js';
+import { getCommandQueueLength } from './utils/messageQueueManager.js';
 import { randomUUID, UUID } from 'node:crypto';
 import { LogOption } from './types/logs.js';
 import { dirname } from 'path';
@@ -14,25 +20,38 @@ import { FileHistoryState } from './utils/fileHistory.js';
 import {
 	isCompactBoundaryMessage,
 	isSyntheticMessage,
+	INTERRUPT_MESSAGE,
+	INTERRUPT_MESSAGE_FOR_TOOL_USE,
+	normalizeMessages,
 	NO_RESPONSE_REQUESTED,
 	textForResubmit
 } from './utils/messages.js';
 import {
-	Box,
-	Text,
-	useApp,
-	useInput,
-	useWindowSize
-} from './ink.js';
+	collapseReadSearchGroups,
+	getToolUseIdsFromCollapsedGroup
+} from './utils/collapseReadSearch.js';
+import { CollapsedReadSearchContent } from './components/messages/CollapsedReadSearchContent.js';
+import type { RenderableMessage } from './package/message.js';
+import { Box, Text, useApp, useInput, useWindowSize } from './ink.js';
 import { getTerminalFocused } from './ink/terminal-focus-state.js';
 import { resetCostState, switchSession } from './bootstrap/state.js';
 import { stringWidth } from './ink/stringWidth.js';
-import { createFileStateCacheWithSizeLimit, READ_FILE_STATE_CACHE_SIZE } from './utils/fileStateCache.js';
-import {selectableUserMessagesFilter,messagesAfterAreOnlySynthetic} from './components/MessageSelector.js';
+import {
+	createFileStateCacheWithSizeLimit,
+	READ_FILE_STATE_CACHE_SIZE
+} from './utils/fileStateCache.js';
+import {
+	selectableUserMessagesFilter,
+	messagesAfterAreOnlySynthetic
+} from './components/MessageSelector.js';
 import { useAppStateStore } from './state/AppState.js';
-import type { ContentBlockParam, ContentBlock, ImageBlockParam } from '@anthropic-ai/sdk/resources/messages.mjs';
+import type {
+	ContentBlockParam,
+	ContentBlock,
+	ImageBlockParam
+} from '@anthropic-ai/sdk/resources/messages.mjs';
 import { buildEffectiveSystemPrompt } from './utils/systemPrompt.js';
-import { addToHistory,removeLastFromHistory} from './history.js';
+import { addToHistory, removeLastFromHistory } from './history.js';
 import { useMemo } from 'react';
 import { useArrowKeyHistory } from './hooks/useArrowKeyHistory.js';
 import { useLogMessages } from './hooks/useLogMessages.js';
@@ -43,7 +62,9 @@ import PromptInput from './components/PromptInput.js';
 import { IdeStatusIndicator } from './components/IdeStatusIndicator.js';
 import { isCommandEnabled } from './types/command.js';
 import MessageViewport from './components/MessageViewport.js';
-import TranscriptViewport, { computeTranscriptStats } from './components/TranscriptViewport.js';
+import TranscriptViewport, {
+	computeTranscriptStats
+} from './components/TranscriptViewport.js';
 import { OffscreenFreeze } from './components/OffscreenFreeze.js';
 import WelcomeHeader from './components/WelcomeHeader.js';
 import FullscreenLayout from './components/FullscreenLayout.js';
@@ -84,9 +105,7 @@ import type { QueuedCommand } from './types/textInputTypes.js';
 import { PromptInputQueuedCommands } from './components/PromptInput/PromptInputQueuedCommands.js';
 import { isFullscreenEnvEnabled } from './utils/fullscreen.js';
 import { cyclePermissionMode } from './utils/permissions/getNextPermissionMode.js';
-import {
-	getPermissionModeConfig
-} from './utils/permissions/PermissionMode.js';
+import { getPermissionModeConfig } from './utils/permissions/PermissionMode.js';
 import {
 	PermissionRequest,
 	type ToolUseConfirm
@@ -115,13 +134,20 @@ import { CLI_APP_VERSION } from 'utils/load.js';
 import { logForDebugging } from './utils/debug.js';
 import { deserializeMessages } from './utils/conservationRecovery.js';
 import { asSessionId } from './types/ids.js';
-import { clearSessionMetadata, resetSessionFilePointer, restoreSessionMetadata } from './utils/sessionStorage.js';
+import {
+	clearSessionMetadata,
+	resetSessionFilePointer,
+	restoreSessionMetadata
+} from './utils/sessionStorage.js';
 import { consumeEarlyInput } from './utils/earlyInput.js';
 import { resetMicrocompactState } from './services/compact/mircoCompact.js';
 import { mcpInfoFromString } from './utils/mcpStringUtils.js';
 import { InternalPermissionMode } from './types/permissions.js';
 import { useIDEIntegration } from './hooks/useIDEIntegration.js';
-import { MCPServerConnection, ScopedMcpServerConfig } from "src/services/mcp/types.js"
+import {
+	MCPServerConnection,
+	ScopedMcpServerConfig
+} from 'src/services/mcp/types.js';
 import { IDEExtensionInstallationStatus, IdeType } from './utils/ide.js';
 import { MCPConnectionManager } from './services/mcp/MCPConnectionManager.js';
 import { IDESelection, useIdeSelection } from './hooks/useIdeSelection.js';
@@ -140,8 +166,9 @@ type ViewportMessage = {
 	tone?: 'error';
 	compactMcpLabel?: string;
 	toolName?: string;
-	commandType?: 'slash' | 'bash';
+	commandType?: 'slash' | 'bash' | 'interrupt';
 	baseText?: string;
+	isCollapsedToolGroup?: boolean;
 };
 
 type ViewportSliceAnchor = { key: string; idx: number } | null;
@@ -169,13 +196,16 @@ function computeViewportSliceStart(
 ): number {
 	const anchor = anchorRef.current;
 	const anchorIdx = anchor
-		? messages.findIndex(message => getViewportSliceKey(message) === anchor.key)
+		? messages.findIndex(
+				message => getViewportSliceKey(message) === anchor.key
+			)
 		: -1;
-	let start = anchorIdx >= 0
-		? anchorIdx
-		: anchor
-			? Math.min(anchor.idx, Math.max(0, messages.length - cap))
-			: 0;
+	let start =
+		anchorIdx >= 0
+			? anchorIdx
+			: anchor
+				? Math.min(anchor.idx, Math.max(0, messages.length - cap))
+				: 0;
 
 	if (messages.length - start > cap + step) {
 		start = messages.length - cap;
@@ -193,7 +223,6 @@ function computeViewportSliceStart(
 
 	return start;
 }
-
 
 type ToolUseRenderItem = {
 	text: string;
@@ -262,7 +291,6 @@ const COMMAND_ROW_DESC = '#AAB3C5';
 const COMMAND_ROW_MUTED = '#6E7485';
 const API_ERROR_COLOR = 'rgb(255,107,128)';
 const TURN_META_ID_BASE = 1_000_000_000;
-
 
 function getCurrentModel(): string {
 	return getAnthropicModel();
@@ -430,10 +458,7 @@ function renderHighlightedText(
 	return (
 		<>
 			{text.slice(0, matchIndex)}
-			<Text
-				color={COMMAND_ROW_SELECTED_ACCENT}
-				bold
-			>
+			<Text color={COMMAND_ROW_SELECTED_ACCENT} bold>
 				{matched}
 			</Text>
 			{text.slice(matchIndex + query.length)}
@@ -449,7 +474,10 @@ function renderCommandArgumentHint(
 	return argumentHint.split(/([\[\]|])/g).map((part, index) => {
 		if (part === '[' || part === ']' || part === '|') {
 			return (
-				<Text key={`argument-marker-${index}`} color={COMMAND_ROW_ARG_MARKER}>
+				<Text
+					key={`argument-marker-${index}`}
+					color={COMMAND_ROW_ARG_MARKER}
+				>
 					{part}
 				</Text>
 			);
@@ -483,23 +511,31 @@ function renderCommandDisplayName(
 				{visibleCommandName.slice(0, 1)}
 			</Text>
 			<Text color={COMMAND_ROW_NAME} bold={selected}>
-				{renderHighlightedText(visibleCommandName.slice(1), query, selected)}
+				{renderHighlightedText(
+					visibleCommandName.slice(1),
+					query,
+					selected
+				)}
 			</Text>
 			{visibleArgumentHint
-				? renderCommandArgumentHint(visibleArgumentHint, query, selected)
+				? renderCommandArgumentHint(
+						visibleArgumentHint,
+						query,
+						selected
+					)
 				: null}
 		</>
 	);
 }
 
 function padDisplay(text: string, width: number): string {
-    return `${text}${' '.repeat(Math.max(0, width - stringWidth(text)))}`;
+	return `${text}${' '.repeat(Math.max(0, width - stringWidth(text)))}`;
 }
 
 function centerDisplay(text: string, width: number): string {
-    const textWidth = stringWidth(text);
-    const leftPad = Math.max(0, Math.floor((width - textWidth) / 2));
-    return `${' '.repeat(leftPad)}${text}${' '.repeat(Math.max(0, width - textWidth - leftPad))}`;
+	const textWidth = stringWidth(text);
+	const leftPad = Math.max(0, Math.floor((width - textWidth) / 2));
+	return `${' '.repeat(leftPad)}${text}${' '.repeat(Math.max(0, width - textWidth - leftPad))}`;
 }
 
 function normalizeLineEndings(text: string): string {
@@ -610,10 +646,7 @@ function extractTextContent(
 
 function hideApiErrorRequestId(text: string): string {
 	return text
-		.replace(
-			/(?:\r?\n)?[ \t]*Request id:\s*[A-Za-z0-9_-]+[ \t]*/gi,
-			''
-		)
+		.replace(/(?:\r?\n)?[ \t]*Request id:\s*[A-Za-z0-9_-]+[ \t]*/gi, '')
 		.trimEnd();
 }
 
@@ -669,10 +702,9 @@ function isNoResponseRequestedMessage(message: MessageType): boolean {
 	const firstContentBlock = Array.isArray(content) ? content[0] : null;
 	return Boolean(
 		firstContentBlock &&
-			typeof firstContentBlock === 'object' &&
-			(firstContentBlock as { type?: unknown }).type === 'text' &&
-			(firstContentBlock as { text?: unknown }).text ===
-				NO_RESPONSE_REQUESTED
+		typeof firstContentBlock === 'object' &&
+		(firstContentBlock as { type?: unknown }).type === 'text' &&
+		(firstContentBlock as { text?: unknown }).text === NO_RESPONSE_REQUESTED
 	);
 }
 
@@ -770,7 +802,6 @@ function extractToolUseLabels(content: unknown): string[] {
 		.filter((value): value is string => value !== null);
 }
 
-
 function buildLocalCommandViewport(
 	content: string,
 	fallbackId: number
@@ -802,7 +833,9 @@ function buildLocalCommandViewport(
 			id: fallbackId,
 			role: 'tool',
 			text: [bashStdout, bashStderr].filter(Boolean).join('\n'),
-			content: <UserBashOutputMessage content={content} verbose={false} />,
+			content: (
+				<UserBashOutputMessage content={content} verbose={false} />
+			),
 			toolPhase: bashStderr ? 'error' : 'done',
 			toolDisplayStyle: 'result',
 			commandType: 'bash'
@@ -903,10 +936,7 @@ function getCompactMcpToolLabel(
 	tool: Tool | undefined,
 	rawToolName: string
 ): string | null {
-	const mcpInfo =
-		tool?.isMcp
-			? tool.mcpInfo
-			: mcpInfoFromString(rawToolName);
+	const mcpInfo = tool?.isMcp ? tool.mcpInfo : mcpInfoFromString(rawToolName);
 	if (!mcpInfo) {
 		return null;
 	}
@@ -934,9 +964,7 @@ function renderCompactMcpCall(
 	return (
 		<Box flexDirection="row" flexWrap="nowrap">
 			<Text>{action}</Text>
-			{phase === 'call' ? (
-				<Text color="ansi:blackBright"> </Text>
-			) : null}
+			{phase === 'call' ? <Text color="ansi:blackBright"> </Text> : null}
 		</Box>
 	);
 }
@@ -964,7 +992,7 @@ function buildAssistantToolUseRenderItem(
 	const content = (
 		<Box flexDirection="row" flexWrap="wrap">
 			<Text bold>{parsedToolUse.userFacingToolName}</Text>
-			<Text>{' '}</Text>
+			<Text> </Text>
 			{renderedToolUseMessage}
 		</Box>
 	);
@@ -1003,12 +1031,21 @@ function getAssistantToolUseViewportMessages(
 				typeof typedBlock.name === 'string'
 					? typedBlock.name
 					: 'unknown_tool';
+			// AskUserQuestion is rendered as its own interactive card below.  A
+			// separate tool-call row would expose an internal implementation name.
+			if (toolName === 'AskUserQuestion') {
+				return null;
+			}
 			const tool = findToolByName(tools, toolName);
-			const item = buildAssistantToolUseRenderItem(tool, typedBlock, verbose);
+			const item = buildAssistantToolUseRenderItem(
+				tool,
+				typedBlock,
+				verbose
+			);
 			const toolUseId =
 				typeof typedBlock.id === 'string' ? typedBlock.id : undefined;
 			const compactMcpLabel = !verbose
-				? getCompactMcpToolLabel(tool, toolName) ?? undefined
+				? (getCompactMcpToolLabel(tool, toolName) ?? undefined)
 				: undefined;
 
 			return {
@@ -1048,7 +1085,13 @@ function getAssistantViewportMessagesInContentOrder(
 	const isApiErrorMessage = message.isApiErrorMessage === true;
 	if (typeof content === 'string') {
 		return content.trim()
-			? [buildAssistantTextViewport(content, fallbackId, isApiErrorMessage)]
+			? [
+					buildAssistantTextViewport(
+						content,
+						fallbackId,
+						isApiErrorMessage
+					)
+				]
 			: [];
 	}
 
@@ -1065,7 +1108,10 @@ function getAssistantViewportMessagesInContentOrder(
 			const typedBlock = block as unknown as Record<string, unknown>;
 			const id = fallbackId * 100 + index + 1;
 
-			if (typedBlock.type === 'text' && typeof typedBlock.text === 'string') {
+			if (
+				typedBlock.type === 'text' &&
+				typeof typedBlock.text === 'string'
+			) {
 				return typedBlock.text.trim()
 					? buildAssistantTextViewport(
 							typedBlock.text,
@@ -1114,6 +1160,9 @@ function getAssistantViewportMessagesInContentOrder(
 				typeof typedBlock.name === 'string'
 					? typedBlock.name
 					: 'unknown_tool';
+			if (toolName === 'AskUserQuestion') {
+				return null;
+			}
 			const tool = findToolByName(tools, toolName);
 			const toolUseId =
 				typeof typedBlock.id === 'string' ? typedBlock.id : undefined;
@@ -1123,7 +1172,7 @@ function getAssistantViewportMessagesInContentOrder(
 				verbose
 			);
 			const compactMcpLabel = !verbose
-				? getCompactMcpToolLabel(tool, toolName) ?? undefined
+				? (getCompactMcpToolLabel(tool, toolName) ?? undefined)
 				: undefined;
 
 			return {
@@ -1171,7 +1220,8 @@ function updateAssistantToolUseViewportMessage(
 }
 
 function getProgressMessageToolUseId(message: MessageType): string | null {
-	const toolUseId = (message as MessageType & { toolUseID?: unknown }).toolUseID;
+	const toolUseId = (message as MessageType & { toolUseID?: unknown })
+		.toolUseID;
 	return typeof toolUseId === 'string' ? toolUseId : null;
 }
 
@@ -1239,23 +1289,6 @@ function reconcileToolResultViewportMessages(
 	}>,
 	viewportMessagesForToolResult: readonly ViewportMessage[]
 ): void {
-	const shouldAttachResultsToToolUses = toolResultBlocks.length > 1;
-
-	for (const { block } of toolResultBlocks) {
-		const existingToolUseMessage = toolUseMessagesById.get(block.tool_use_id);
-		if (existingToolUseMessage && !shouldAttachResultsToToolUses) {
-			updateAssistantToolUseViewportMessage(
-				existingToolUseMessage,
-				Boolean(block.is_error) ? 'error' : 'done'
-			);
-		}
-	}
-
-	if (!shouldAttachResultsToToolUses) {
-		viewportMessages.push(...viewportMessagesForToolResult);
-		return;
-	}
-
 	const attachedToolUseIds = new Set<string>();
 
 	for (const viewportMessage of viewportMessagesForToolResult) {
@@ -1280,7 +1313,9 @@ function reconcileToolResultViewportMessages(
 		if (attachedToolUseIds.has(block.tool_use_id)) {
 			continue;
 		}
-		const existingToolUseMessage = toolUseMessagesById.get(block.tool_use_id);
+		const existingToolUseMessage = toolUseMessagesById.get(
+			block.tool_use_id
+		);
 		if (existingToolUseMessage) {
 			updateAssistantToolUseViewportMessage(
 				existingToolUseMessage,
@@ -1291,13 +1326,17 @@ function reconcileToolResultViewportMessages(
 }
 
 function buildViewportMessages(
-	messages: MessageType[],
+	messages: RenderableMessage[],
 	tools: readonly Tool[],
 	completedTurnFooters: CompletedTurnFooter[] = [],
 	verbose = false,
-	currentTimeMs = Date.now()
+	currentTimeMs = Date.now(),
+	isLoading = false
 ): ViewportMessage[] {
 	const viewportMessages: ViewportMessage[] = [];
+	// CollapsedReadSearchGroup is handled before every legacy Message helper
+	// below. The remaining entries are the persisted MessageType variants.
+	const sourceMessages = messages as MessageType[];
 	const toolUseMessagesById = new Map<string, ViewportMessage>();
 	const progressMessagesByToolUseId = new Map<
 		string,
@@ -1325,12 +1364,134 @@ function buildViewportMessages(
 	messages.forEach((message, index) => {
 		const fallbackId = index + 1;
 
+		if (message.type === 'collapsed_read_search') {
+			const toolUseIds = new Set<string>();
+			const resolvedToolUseIds = new Set<string>();
+			for (const groupedMessage of message.messages) {
+				if (
+					groupedMessage.type === 'assistant' &&
+					Array.isArray(groupedMessage.message?.content)
+				) {
+					for (const block of groupedMessage.message.content) {
+						if (block.type === 'tool_use') toolUseIds.add(block.id);
+					}
+				} else if (groupedMessage.type === 'grouped_tool_use') {
+					for (const assistantMessage of groupedMessage.messages) {
+						const block = Array.isArray(
+							assistantMessage.message?.content
+						)
+							? assistantMessage.message.content[0]
+							: undefined;
+						if (block?.type === 'tool_use')
+							toolUseIds.add(block.id);
+					}
+				} else if (
+					groupedMessage.type === 'user' &&
+					Array.isArray(groupedMessage.message?.content)
+				) {
+					for (const block of groupedMessage.message.content) {
+						if (block.type === 'tool_result')
+							resolvedToolUseIds.add(block.tool_use_id);
+					}
+				}
+			}
+			const unresolvedToolUseIDs = new Set(
+				[...toolUseIds].filter(id => !resolvedToolUseIds.has(id))
+			);
+			// A missing tool_result does not necessarily mean a tool is still
+			// running: an interrupted request never receives one. The upstream UI
+			// gates this state on the query lifecycle, so a finished/interrupted
+			// turn immediately changes "Reading…" to "Read".
+			// A prior collapsed group becomes completed as soon as a later
+			// meaningful activity starts. Tool results, progress, attachments and
+			// system notices are bookkeeping, not a new user-visible activity.
+			// This mirrors the upstream hasContentAfter behavior and prevents an
+			// earlier "Reading…" badge from staying active while a later Bash or
+			// another tool is already being rendered.
+			const hasContentAfter = messages
+				.slice(index + 1)
+				.some(candidate => {
+					if (
+						candidate.type === 'progress' ||
+						candidate.type === 'system' ||
+						candidate.type === 'attachment'
+					) {
+						return false;
+					}
+					if (
+						candidate.type === 'user' &&
+						isToolResultUserMessage(candidate as MessageType)
+					) {
+						return false;
+					}
+					return true;
+				});
+			const inProgressToolUseIDs =
+				isLoading && !hasContentAfter
+					? unresolvedToolUseIDs
+					: new Set<string>();
+			viewportMessages.push({
+				id: fallbackId,
+				role: 'meta',
+				text: '',
+				isCollapsedToolGroup: true,
+				content: (
+					<CollapsedReadSearchContent
+						message={message}
+						inProgressToolUseIDs={inProgressToolUseIDs}
+						shouldAnimate={inProgressToolUseIDs.size > 0}
+						verbose={verbose}
+						tools={tools}
+						isActiveGroup={inProgressToolUseIDs.size > 0}
+					/>
+				)
+			});
+			appendCompletedTurnFooter(fallbackId);
+			return;
+		}
+
+		// A tool result belonging to a collapsed group must never be mounted as
+		// a standalone viewport row. This is a final defensive filter for cases
+		// where message normalization changed the user-message UUID (notably
+		// multi-block/image messages) and the earlier UUID-based replacement pass
+		// could not consume it.
+		if (
+			message.type === 'user' &&
+			Array.isArray(message.message?.content)
+		) {
+			const resultIds = message.message.content.filter(
+				(
+					block
+				): block is typeof block & {
+					type: 'tool_result';
+					tool_use_id: string;
+				} =>
+					block.type === 'tool_result' &&
+					typeof block.tool_use_id === 'string'
+			);
+			if (
+				resultIds.length > 0 &&
+				resultIds.every(block =>
+					messages.some(
+						candidate =>
+							candidate.type === 'collapsed_read_search' &&
+							getToolUseIdsFromCollapsedGroup(candidate).includes(
+								block.tool_use_id
+							)
+					)
+				)
+			) {
+				appendCompletedTurnFooter(fallbackId);
+				return;
+			}
+		}
+
 		if (isNoResponseRequestedMessage(message)) {
 			appendCompletedTurnFooter(fallbackId);
 			return;
 		}
 
-		if (shouldCollapseApiRetryMessage(messages, index)) {
+		if (shouldCollapseApiRetryMessage(sourceMessages, index)) {
 			appendCompletedTurnFooter(fallbackId);
 			return;
 		}
@@ -1362,7 +1523,7 @@ function buildViewportMessages(
 			const viewportMessagesForToolResult = getToolResultViewportMessages(
 				message,
 				fallbackId,
-				messages,
+				sourceMessages,
 				tools,
 				verbose
 			);
@@ -1384,7 +1545,7 @@ function buildViewportMessages(
 				? toolUseMessagesById.get(toolUseId)
 				: undefined;
 			const assistantToolUse = toolUseId
-				? findAssistantToolUse(messages, message, toolUseId)
+				? findAssistantToolUse(sourceMessages, message, toolUseId)
 				: null;
 			const tool = assistantToolUse
 				? findToolByName(tools, assistantToolUse.name)
@@ -1420,7 +1581,7 @@ function buildViewportMessages(
 			const viewportMessage = messageToViewport(
 				message,
 				fallbackId,
-				messages,
+				sourceMessages,
 				tools,
 				verbose
 			);
@@ -1435,7 +1596,7 @@ function buildViewportMessages(
 		const viewportMessage = messageToViewport(
 			message,
 			fallbackId,
-			messages,
+			sourceMessages,
 			tools,
 			verbose,
 			currentTimeMs
@@ -1446,22 +1607,22 @@ function buildViewportMessages(
 		appendCompletedTurnFooter(fallbackId);
 	});
 
-		while (pendingFooters.length > 0) {
-			const footer = pendingFooters.shift();
-			if (!footer) {
-				break;
-			}
+	while (pendingFooters.length > 0) {
+		const footer = pendingFooters.shift();
+		if (!footer) {
+			break;
+		}
 
-			viewportMessages.push({
-				id: TURN_META_ID_BASE + viewportMessages.length + 1,
-				role: 'meta',
-				text: ''
-			});
-			viewportMessages.push({
-				id: TURN_META_ID_BASE + viewportMessages.length + 1,
-				role: 'meta',
-				text: footer.text
-			});
+		viewportMessages.push({
+			id: TURN_META_ID_BASE + viewportMessages.length + 1,
+			role: 'meta',
+			text: ''
+		});
+		viewportMessages.push({
+			id: TURN_META_ID_BASE + viewportMessages.length + 1,
+			role: 'meta',
+			text: footer.text
+		});
 	}
 
 	return viewportMessages;
@@ -1534,7 +1695,10 @@ function getToolResultBlock(message: MessageType): {
 			return false;
 		}
 
-		return (contentBlock as unknown as Record<string, unknown>).type === 'tool_result';
+		return (
+			(contentBlock as unknown as Record<string, unknown>).type ===
+			'tool_result'
+		);
 	}) as
 		| { tool_use_id?: unknown; is_error?: unknown; content?: unknown }
 		| undefined;
@@ -1588,8 +1752,14 @@ function getToolResultBlocks(message: MessageType): Array<{
 			};
 		})
 		.filter(
-			(value): value is {
-				block: { tool_use_id: string; is_error?: unknown; content?: unknown };
+			(
+				value
+			): value is {
+				block: {
+					tool_use_id: string;
+					is_error?: unknown;
+					content?: unknown;
+				};
 				index: number;
 			} => value !== null
 		);
@@ -1602,7 +1772,8 @@ function hasToolResultForConfirmation(
 	return messages.some(message => {
 		if (
 			typeof message.sourceToolAssistantUUID === 'string' &&
-			message.sourceToolAssistantUUID !== String(toolUseConfirm.assistantMessage.uuid)
+			message.sourceToolAssistantUUID !==
+				String(toolUseConfirm.assistantMessage.uuid)
 		) {
 			return false;
 		}
@@ -1799,7 +1970,9 @@ function isToolResultUserMessage(message: MessageType): boolean {
 			return false;
 		}
 
-		return (block as unknown as Record<string, unknown>).type === 'tool_result';
+		return (
+			(block as unknown as Record<string, unknown>).type === 'tool_result'
+		);
 	});
 }
 
@@ -1817,7 +1990,9 @@ function extractToolResult(message: MessageType): {
 			return false;
 		}
 
-		return (block as unknown as Record<string, unknown>).type === 'tool_result';
+		return (
+			(block as unknown as Record<string, unknown>).type === 'tool_result'
+		);
 	}) as { content?: unknown; is_error?: boolean } | undefined;
 
 	const rawText =
@@ -1849,6 +2024,24 @@ function messageToViewport(
 	}
 
 	if (message.type === 'user') {
+		const firstContentBlock = Array.isArray(message.message?.content)
+			? message.message.content[0]
+			: undefined;
+		if (
+			firstContentBlock?.type === 'text' &&
+			(firstContentBlock.text === INTERRUPT_MESSAGE ||
+				firstContentBlock.text === INTERRUPT_MESSAGE_FOR_TOOL_USE)
+		) {
+			return {
+				id: fallbackId,
+				role: 'tool',
+				text: 'Interrupted',
+				toolPhase: 'error',
+				toolDisplayStyle: 'result',
+				commandType: 'interrupt'
+			};
+		}
+
 		if (message.isMeta && !verbose) {
 			return null;
 		}
@@ -1975,7 +2168,10 @@ function messageToViewport(
 							return null;
 						}
 
-						const typedBlock = block as unknown as Record<string, unknown>;
+						const typedBlock = block as unknown as Record<
+							string,
+							unknown
+						>;
 						if (typedBlock.type !== 'tool_use') {
 							return null;
 						}
@@ -1984,6 +2180,9 @@ function messageToViewport(
 							typeof typedBlock.name === 'string'
 								? typedBlock.name
 								: 'unknown_tool';
+						if (toolName === 'AskUserQuestion') {
+							return null;
+						}
 						const tool = findToolByName(tools, toolName);
 						return buildAssistantToolUseRenderItem(
 							tool,
@@ -2040,7 +2239,8 @@ function messageToViewport(
 
 		const systemContent =
 			typeof message.content === 'string' ? message.content : null;
-		const text = systemContent ?? extractTextContent(message.message?.content);
+		const text =
+			systemContent ?? extractTextContent(message.message?.content);
 		if (message.subtype === 'api_error' && text) {
 			const visibleText = hideApiErrorRequestId(text);
 			return {
@@ -2052,8 +2252,13 @@ function messageToViewport(
 			};
 		}
 		if (isSystemLocalCommandMessage(message) && text) {
-			const localCommandMessage = buildLocalCommandViewport(text, fallbackId);
-			return localCommandMessage === 'hidden' ? null : localCommandMessage;
+			const localCommandMessage = buildLocalCommandViewport(
+				text,
+				fallbackId
+			);
+			return localCommandMessage === 'hidden'
+				? null
+				: localCommandMessage;
 		}
 		return text
 			? {
@@ -2155,7 +2360,9 @@ export type Props = {
 };
 
 type MainScrollbackProps = {
-	welcomeHeader: React.ComponentProps<typeof MessageViewport>['welcomeHeader'];
+	welcomeHeader: React.ComponentProps<
+		typeof MessageViewport
+	>['welcomeHeader'];
 	messages: ViewportMessage[];
 	width: number;
 	alertMessage: string | null;
@@ -2174,7 +2381,7 @@ const MainScrollback = React.memo(function MainScrollback({
 	messages,
 	width,
 	alertMessage,
-	toolJSX,
+	toolJSX
 }: MainScrollbackProps): React.ReactNode {
 	return (
 		<Box flexDirection="column">
@@ -2199,7 +2406,7 @@ const MainScrollback = React.memo(function MainScrollback({
 });
 
 export default function QueryApp({
-	commands:initialCommands,
+	commands: initialCommands,
 	debug,
 	initialMessages,
 	initialTools,
@@ -2221,21 +2428,18 @@ export default function QueryApp({
 	const [inputValue, setInputValueRaw] = useState(() => consumeEarlyInput());
 	const inputValueRef = useRef(inputValue);
 	inputValueRef.current = inputValue;
-	const setInputValue = useCallback(
-		(value: React.SetStateAction<string>) => {
-			const nextValue =
-				typeof value === 'function'
-					? value(inputValueRef.current)
-					: value;
-			inputValueRef.current = nextValue;
-			setInputValueRaw(nextValue);
-		},
-		[]
-	);
+	const setInputValue = useCallback((value: React.SetStateAction<string>) => {
+		const nextValue =
+			typeof value === 'function' ? value(inputValueRef.current) : value;
+		inputValueRef.current = nextValue;
+		setInputValueRaw(nextValue);
+	}, []);
 	const mcp = useAppState(s => s.mcp);
 	const [screen, setScreen] = useState<AppScreen>('prompt');
 	const [cursorSyncKey, setCursorSyncKey] = useState(0);
-	const [pastedContents, setPastedContents] = useState<Record<number, PastedContent>>({});
+	const [pastedContents, setPastedContents] = useState<
+		Record<number, PastedContent>
+	>({});
 	const toolPermissionContext = useAppState(s => s.toolPermissionContext);
 	const fileHistory = useAppState(s => s.fileHistory);
 	// feature() is a build-time constant — dead code elimination removes the hook
@@ -2245,49 +2449,55 @@ export default function QueryApp({
 		setInputValue,
 		setPastedContents,
 		inputValue,
-		pastedContents,
+		pastedContents
 	);
 	const localTools = useMemo(
 		() => getTools(toolPermissionContext),
-		[toolPermissionContext,],
+		[toolPermissionContext]
 	);
-	  // Memoize the combined initial tools array to prevent reference changes
+	// Memoize the combined initial tools array to prevent reference changes
 	const combinedInitialTools = useMemo(() => {
 		return [...localTools, ...initialTools];
 	}, [localTools, initialTools]);
 	const mergedTools = useMergedTools(
 		combinedInitialTools,
 		mcp.tools,
-		toolPermissionContext,
-	)
+		toolPermissionContext
+	);
 
 	// Local state for commands (hot-reloadable when skill files change)
-  	const [localCommands, setLocalCommands] = useState(initialCommands);
-  	// Must keep a stable identity: this feeds the buildViewportMessages memo,
-  	// and getAllBaseTools() returns a fresh array every call. A new array per
-  	// render invalidates that memo, which rebuilds every message's React node,
-  	// which breaks the row-level and MainScrollback memos in turn — so every
-  	// keystroke would repaint the whole transcript and the welcome card.
-  	const activeTools = useMemo(
-  		() => (initialTools.length > 0 ? initialTools : getAllBaseTools()),
-  		[initialTools]
-  	);
-  	const mergedCommands = initialCommands
-	const commands = useMemo(() => (disableSlashCommands ? [] : mergedCommands), [disableSlashCommands, mergedCommands]);
-	const handleInputChange = useCallback((nextValue: string) => {
-		const matches = getSlashCommandMatches(nextValue, commands);
-		const trimmed = nextValue.trimStart();
-		const isSlashCommandInput =
-			trimmed.startsWith('/') && !trimmed.slice(1).includes(' ');
-		setInputValue(nextValue);
-		setFilteredCommands(matches.map(match => match.command));
-		// Keep the fixed-height selector mounted even when a query has no
-		// matches (for example `/cles`). Hiding it here makes the main screen
-		// shrink on the same keystroke and can leave the old rows in scrollback.
-		setShowCommandSelector(isSlashCommandInput);
-		setSelectedCommandIndex(0);
-		resetHistory();
-	}, [commands, resetHistory, setInputValue]);
+	const [localCommands, setLocalCommands] = useState(initialCommands);
+	// Must keep a stable identity: this feeds the buildViewportMessages memo,
+	// and getAllBaseTools() returns a fresh array every call. A new array per
+	// render invalidates that memo, which rebuilds every message's React node,
+	// which breaks the row-level and MainScrollback memos in turn — so every
+	// keystroke would repaint the whole transcript and the welcome card.
+	const activeTools = useMemo(
+		() => (initialTools.length > 0 ? initialTools : getAllBaseTools()),
+		[initialTools]
+	);
+	const mergedCommands = initialCommands;
+	const commands = useMemo(
+		() => (disableSlashCommands ? [] : mergedCommands),
+		[disableSlashCommands, mergedCommands]
+	);
+	const handleInputChange = useCallback(
+		(nextValue: string) => {
+			const matches = getSlashCommandMatches(nextValue, commands);
+			const trimmed = nextValue.trimStart();
+			const isSlashCommandInput =
+				trimmed.startsWith('/') && !trimmed.slice(1).includes(' ');
+			setInputValue(nextValue);
+			setFilteredCommands(matches.map(match => match.command));
+			// Keep the fixed-height selector mounted even when a query has no
+			// matches (for example `/cles`). Hiding it here makes the main screen
+			// shrink on the same keystroke and can leave the old rows in scrollback.
+			setShowCommandSelector(isSlashCommandInput);
+			setSelectedCommandIndex(0);
+			resetHistory();
+		},
+		[commands, resetHistory, setInputValue]
+	);
 	const [alertMessage, setAlertMessage] = useState<string | null>(null);
 	const [exitHint, setExitHint] = useState(false);
 	const exitHintRef = useRef(false);
@@ -2319,7 +2529,9 @@ export default function QueryApp({
 	>([]);
 	const [showCommandSelector, setShowCommandSelector] = useState(false);
 	const [filteredCommands, setFilteredCommands] = useState(commands);
-	  const [initialReadFileState] = useState(() => createFileStateCacheWithSizeLimit(READ_FILE_STATE_CACHE_SIZE));
+	const [initialReadFileState] = useState(() =>
+		createFileStateCacheWithSizeLimit(READ_FILE_STATE_CACHE_SIZE)
+	);
 	const readFileState = useRef(initialReadFileState);
 	const [selectedCommandIndex, setSelectedCommandIndex] = useState(0);
 	const appState = React.useSyncExternalStore(
@@ -2331,21 +2543,27 @@ export default function QueryApp({
 	const [toolUseConfirmQueue, setToolUseConfirmQueue] = useState<
 		ToolUseConfirm[]
 	>([]);
-	let initialDynamicMcpConfig: Record<string, ScopedMcpServerConfig>={}//初始的MCP 配置一般为空
-	const [dynamicMcpConfig, setDynamicMcpConfig] = useState<Record<string, ScopedMcpServerConfig> | undefined>(
-		initialDynamicMcpConfig,
-	);
-	 const onChangeDynamicMcpConfig = useCallback(
+	const toolUseConfirmQueueRef = useRef<ToolUseConfirm[]>([]);
+	toolUseConfirmQueueRef.current = toolUseConfirmQueue;
+	let initialDynamicMcpConfig: Record<string, ScopedMcpServerConfig> = {}; //初始的MCP 配置一般为空
+	const [dynamicMcpConfig, setDynamicMcpConfig] = useState<
+		Record<string, ScopedMcpServerConfig> | undefined
+	>(initialDynamicMcpConfig);
+	const onChangeDynamicMcpConfig = useCallback(
 		(config: Record<string, ScopedMcpServerConfig>) => {
 			setDynamicMcpConfig(config);
 		},
-		[setDynamicMcpConfig],
+		[setDynamicMcpConfig]
 	);
-	  // IDE integration
-  	const [ideSelection, setIDESelection] = useState<IDESelection | undefined>(undefined);//保存当前IDE选择的位置文本
-	const [ideInstallationStatus, setIDEInstallationStatus] = useState<IDEExtensionInstallationStatus | null>(null);
+	// IDE integration
+	const [ideSelection, setIDESelection] = useState<IDESelection | undefined>(
+		undefined
+	); //保存当前IDE选择的位置文本
+	const [ideInstallationStatus, setIDEInstallationStatus] =
+		useState<IDEExtensionInstallationStatus | null>(null);
 	const [showIdeOnboarding, setShowIdeOnboarding] = useState(false);
-	const [ideToInstallExtension, setIDEToInstallExtension] = useState<IdeType | null>(null);
+	const [ideToInstallExtension, setIDEToInstallExtension] =
+		useState<IdeType | null>(null);
 
 	const [toolJSX, setToolJSXInternal] = useState<{
 		jsx: React.ReactNode | null;
@@ -2362,12 +2580,15 @@ export default function QueryApp({
 	);
 	const loading = isQueryActive;
 	const showSpinner = loading && (!toolJSX || toolJSX.showSpinner !== false);
-	const isRemoteSession = false
+	const isRemoteSession = false;
 	// Ref for the synchronous restore callback — set after restoreMessageSync is
 	// defined, read in the onQuery finally block for auto-restore on interrupt.
 	const restoreMessageSyncRef = useRef<(m: UserMessage) => void>(() => {});
 
-	useIdeSelection(isRemoteSession ? EMPTY_MCP_CLIENTS : mcp.clients, setIDESelection);
+	useIdeSelection(
+		isRemoteSession ? EMPTY_MCP_CLIENTS : mcp.clients,
+		setIDESelection
+	);
 
 	const messagesRef = useRef(messages);
 	const appStateRef = useRef(appState);
@@ -2392,10 +2613,7 @@ export default function QueryApp({
 	} | null>(null);
 	const loadingStartTimeRef = useRef<number | null>(null);
 
-	useLogMessages(
-		messages,
-		messages.length === initialMessages?.length
-	);
+	useLogMessages(messages, messages.length === initialMessages?.length);
 
 	useEffect(() => {
 		if (loading) {
@@ -2474,114 +2692,121 @@ export default function QueryApp({
 		setToolJSXInternal(args);
 	}, []);
 	// Initialize IDE integration
-	useIDEIntegration({//读取ide lock配置 加入到appstate中，安装插件
-		autoConnectIdeFlag:true,
+	useIDEIntegration({
+		//读取ide lock配置 加入到appstate中，安装插件
+		autoConnectIdeFlag: true,
 		ideToInstallExtension,
 		setDynamicMcpConfig,
 		setShowIdeOnboarding,
-		setIDEInstallationState: setIDEInstallationStatus,
+		setIDEInstallationState: setIDEInstallationStatus
 	});
 	const resume = useCallback(
-		async (sessionId: UUID, log: LogOption, entrypoint: ResumeEntrypoint) => {
+		async (
+			sessionId: UUID,
+			log: LogOption,
+			entrypoint: ResumeEntrypoint
+		) => {
 			const resumeStart = performance.now();
 			try {
-			// Deserialize messages to properly clean up the conversation
-			// This filters unresolved tool uses and adds a synthetic assistant message if needed
-			const messages = deserializeMessages(log.messages);
-			// For forks, generate a new plan slug and copy the plan content so the
-			// original and forked sessions don't clobber each other's plan files.
-			// For regular resumes, reuse the original session's plan slug.
+				// Deserialize messages to properly clean up the conversation
+				// This filters unresolved tool uses and adds a synthetic assistant message if needed
+				const messages = deserializeMessages(log.messages);
+				// For forks, generate a new plan slug and copy the plan content so the
+				// original and forked sessions don't clobber each other's plan files.
+				// For regular resumes, reuse the original session's plan slug.
 
-			// Restore file history and attribution state from the resumed conversation
-			restoreSessionStateFromLog(log, setAppState);
-			// if (log.fileHistorySnapshots) {
-			// 	void copyFileHistoryForResume(log);
-			// }
-			// Restore standalone agent context from the resumed conversation
-			// Always reset to the new session's values (or clear if none)
+				// Restore file history and attribution state from the resumed conversation
+				restoreSessionStateFromLog(log, setAppState);
+				// if (log.fileHistorySnapshots) {
+				// 	void copyFileHistoryForResume(log);
+				// }
+				// Restore standalone agent context from the resumed conversation
+				// Always reset to the new session's values (or clear if none)
 
-			// void updateSessionName(log.agentName);
+				// void updateSessionName(log.agentName);
 
-			// Restore read file state from the message history
-			// restoreReadFileState(messages, log.projectPath ?? getOriginalCwd());
+				// Restore read file state from the message history
+				// restoreReadFileState(messages, log.projectPath ?? getOriginalCwd());
 
-			// Clear any active loading state (no queryId since we're not in a query)
-			loadingStartTimeRef.current = null;
-			setToolJSX({
-				jsx: null,
-				shouldHidePromptInput: false,
-				clearLocalJSX: true
-			});
-			setAbortController(null);
-			setConversationId(sessionId);
-			// Get target session's costs BEFORE saving current session
-			// (saveCurrentSessionCosts overwrites the config, so we need to read first)
-			// const targetSessionCosts = getStoredSessionCosts(sessionId);
+				// Clear any active loading state (no queryId since we're not in a query)
+				loadingStartTimeRef.current = null;
+				setToolJSX({
+					jsx: null,
+					shouldHidePromptInput: false,
+					clearLocalJSX: true
+				});
+				setAbortController(null);
+				setConversationId(sessionId);
+				// Get target session's costs BEFORE saving current session
+				// (saveCurrentSessionCosts overwrites the config, so we need to read first)
+				// const targetSessionCosts = getStoredSessionCosts(sessionId);
 
-			// Save current session's costs before switching to avoid losing accumulated costs
-			// saveCurrentSessionCosts();
+				// Save current session's costs before switching to avoid losing accumulated costs
+				// saveCurrentSessionCosts();
 
-			// Reset cost state for clean slate before restoring target session
-			resetCostState();
+				// Reset cost state for clean slate before restoring target session
+				resetCostState();
 
-			// Switch session (id + project dir atomically). fullPath may point to
-			// a different project (cross-worktree, /branch); null derives from
-			// current originalCwd.
-			switchSession(asSessionId(sessionId), log.fullPath ? dirname(log.fullPath) : null);
-			// Rename asciicast recording to match the resumed session ID
-			// const { renameRecordingForSession } = await import('../utils/asciicast.js');
-			// await renameRecordingForSession();
-			await resetSessionFilePointer();
+				// Switch session (id + project dir atomically). fullPath may point to
+				// a different project (cross-worktree, /branch); null derives from
+				// current originalCwd.
+				switchSession(
+					asSessionId(sessionId),
+					log.fullPath ? dirname(log.fullPath) : null
+				);
+				// Rename asciicast recording to match the resumed session ID
+				// const { renameRecordingForSession } = await import('../utils/asciicast.js');
+				// await renameRecordingForSession();
+				await resetSessionFilePointer();
 
-			// Clear then restore session metadata so it's re-appended on exit via
-			// reAppendSessionMetadata. clearSessionMetadata must be called first:
-			// restoreSessionMetadata only sets-if-truthy, so without the clear,
-			// a session without an agent name would inherit the previous session's
-			// cached name and write it to the wrong transcript on first message.
-			clearSessionMetadata();
-			restoreSessionMetadata(log);
-	
+				// Clear then restore session metadata so it's re-appended on exit via
+				// reAppendSessionMetadata. clearSessionMetadata must be called first:
+				// restoreSessionMetadata only sets-if-truthy, so without the clear,
+				// a session without an agent name would inherit the previous session's
+				// cached name and write it to the wrong transcript on first message.
+				clearSessionMetadata();
+				restoreSessionMetadata(log);
 
-			// Restore target session's costs from the data we read earlier
-			// if (targetSessionCosts) {
-			// 	setCostStateForRestore(targetSessionCosts);
-			// }
+				// Restore target session's costs from the data we read earlier
+				// if (targetSessionCosts) {
+				// 	setCostStateForRestore(targetSessionCosts);
+				// }
 
-			// Reconstruct replacement state for the resumed session. Runs after
-			// setSessionId so any NEW replacements post-resume write to the
-			// resumed session's tool-results dir. Gated on ref.current: the
-			// initial mount already read the feature flag, so we don't re-read
-			// it here (mid-session flag flips stay unobservable in both
-			// directions).
-			//
-			// Skipped for in-session /branch: the existing ref is already correct
-			// (branch preserves tool_use_ids), so there's no need to reconstruct.
-			// createFork() does write content-replacement entries to the forked
-			// JSONL with the fork's sessionId, so `claude -r {forkId}` also works.
-			// if (contentReplacementStateRef.current && entrypoint !== 'fork') {
-			// contentReplacementStateRef.current = reconstructContentReplacementState(
-			// 	messages,
-			// 	log.contentReplacements ?? [],
-			// );
-			// }
+				// Reconstruct replacement state for the resumed session. Runs after
+				// setSessionId so any NEW replacements post-resume write to the
+				// resumed session's tool-results dir. Gated on ref.current: the
+				// initial mount already read the feature flag, so we don't re-read
+				// it here (mid-session flag flips stay unobservable in both
+				// directions).
+				//
+				// Skipped for in-session /branch: the existing ref is already correct
+				// (branch preserves tool_use_ids), so there's no need to reconstruct.
+				// createFork() does write content-replacement entries to the forked
+				// JSONL with the fork's sessionId, so `claude -r {forkId}` also works.
+				// if (contentReplacementStateRef.current && entrypoint !== 'fork') {
+				// contentReplacementStateRef.current = reconstructContentReplacementState(
+				// 	messages,
+				// 	log.contentReplacements ?? [],
+				// );
+				// }
 
-			// Reset messages to the provided initial messages
-			// Use a callback to ensure we're not dependent on stale state
-			setMessages(() => messages);
+				// Reset messages to the provided initial messages
+				// Use a callback to ensure we're not dependent on stale state
+				setMessages(() => messages);
 
-			// Clear input to ensure no residual state
-			// setInputValue('');
-			setInputValue('');
-
-		} catch (error) {
-			throw error;
-		}
+				// Clear input to ensure no residual state
+				// setInputValue('');
+				setInputValue('');
+			} catch (error) {
+				throw error;
+			}
 		},
-		[resetLoadingState, setAppState, setMessages, setInputValue, setToolJSX],
+		[resetLoadingState, setAppState, setMessages, setInputValue, setToolJSX]
 	);
 	const handleCyclePermissionMode = useCallback(() => {
-		const { nextMode, context: preparedContext } =
-			cyclePermissionMode(toolPermissionContext);
+		const { nextMode, context: preparedContext } = cyclePermissionMode(
+			toolPermissionContext
+		);
 
 		// Set the mode via setAppState directly because setToolPermissionContext
 		// intentionally preserves the existing mode (to prevent coordinator mode
@@ -2603,6 +2828,17 @@ export default function QueryApp({
 	const shiftToolUseConfirmQueue = useCallback(() => {
 		setToolUseConfirmQueue(([, ...tail]) => tail);
 	}, []);
+	const trustPermissionSession = useCallback((currentToolUseID: string) => {
+		const queue = toolUseConfirmQueueRef.current;
+		for (const item of queue) {
+			if (item.toolUseID !== currentToolUseID) {
+				item.onAllow(item.input, []);
+			}
+		}
+		setToolUseConfirmQueue(
+			queue.filter(item => item.toolUseID === currentToolUseID)
+		);
+	}, []);
 	const handlePermissionReject = useCallback(() => undefined, []);
 
 	const canUseTool = useCanUseTool(
@@ -2619,10 +2855,7 @@ export default function QueryApp({
 	}, [appState]);
 
 	useEffect(() => {
-		if (
-			completedTurnFooters.length > 0 &&
-			scrollRef.current?.isSticky()
-		) {
+		if (completedTurnFooters.length > 0 && scrollRef.current?.isSticky()) {
 			scrollRef.current?.scrollToBottom();
 		}
 	}, [completedTurnFooters.length]);
@@ -2641,14 +2874,16 @@ export default function QueryApp({
 		);
 	}, [filteredCommands]);
 
-
-	const handleCommandSelect = useCallback((command: Command) => {
-		const nextValue = `/${getCommandName(command)}${command.argumentHint ? ' ' : ''}`;
-		setInputValue(nextValue);
-		setCursorSyncKey(prev => prev + 1);
-		setFilteredCommands(commands);
-		setShowCommandSelector(false);
-	}, [commands, setInputValue]);
+	const handleCommandSelect = useCallback(
+		(command: Command) => {
+			const nextValue = `/${getCommandName(command)}${command.argumentHint ? ' ' : ''}`;
+			setInputValue(nextValue);
+			setCursorSyncKey(prev => prev + 1);
+			setFilteredCommands(commands);
+			setShowCommandSelector(false);
+		},
+		[commands, setInputValue]
+	);
 
 	const handleCtrlC = useCallback(() => {
 		if (exitHintRef.current) {
@@ -2816,7 +3051,7 @@ export default function QueryApp({
 						pendingToolCalls: []
 					}));
 				},
-					onTextBlockStart: () => {
+				onTextBlockStart: () => {
 					setStreamingAssistant(prev => ({
 						...prev,
 						active: true
@@ -2895,7 +3130,9 @@ export default function QueryApp({
 						userCancelAbortRef.current &&
 						newMessage.type === 'assistant' &&
 						newMessage.isApiErrorMessage &&
-						apiErrorText.includes('API Error: Request was aborted.');
+						apiErrorText.includes(
+							'API Error: Request was aborted.'
+						);
 					if (isUserAbortApiError) {
 						return;
 					}
@@ -2925,7 +3162,6 @@ export default function QueryApp({
 		[screen, setMessages]
 	);
 	const handleCompactProgress = useCallback((event: CompactProgressEvent) => {
-
 		switch (event.type) {
 			case 'hooks_start':
 				setCompactUiState(prev => ({
@@ -2953,117 +3189,125 @@ export default function QueryApp({
 				break;
 		}
 	}, []);
-	useEffect(() => {
-
-	}, [compactUiState]);
-const getToolUseContext = useCallback(
+	useEffect(() => {}, [compactUiState]);
+	const getToolUseContext = useCallback(
 		(
-		messages: MessageType[],
-		newMessages: MessageType[],
-		abortController: AbortController,
-		mainLoopModel: string,
+			messages: MessageType[],
+			newMessages: MessageType[],
+			abortController: AbortController,
+			mainLoopModel: string
 		): ProcessUserInputContext => {
-		// Read mutable values fresh from the store rather than closure-capturing
-		// useAppState() snapshots. Same values today (closure is refreshed by the
-		// render between turns); decouples freshness from React's render cycle for
-		// a future headless conversation loop. Same pattern refreshTools() uses.
-		const s = store.getState();
-		const computeTools = () => {
-			const state = store.getState();
-			const assembled = assembleToolPool(state.toolPermissionContext, state.mcp.tools);
-			const merged = mergeAndFilterTools(combinedInitialTools, assembled, state.toolPermissionContext.mode);
+			// Read mutable values fresh from the store rather than closure-capturing
+			// useAppState() snapshots. Same values today (closure is refreshed by the
+			// render between turns); decouples freshness from React's render cycle for
+			// a future headless conversation loop. Same pattern refreshTools() uses.
+			const s = store.getState();
+			const computeTools = () => {
+				const state = store.getState();
+				const assembled = assembleToolPool(
+					state.toolPermissionContext,
+					state.mcp.tools
+				);
+				const merged = mergeAndFilterTools(
+					combinedInitialTools,
+					assembled,
+					state.toolPermissionContext.mode
+				);
 
-			return  merged
-		};
-		return {
-			abortController,
-			options: {
-			commands,
-			tools: computeTools(),
-			debug,
-			mcpClients:s.mcp.clients,
-			verbose: false,
-			thinkingConfig:{ type: 'disabled' },
-			mainLoopModel,
-			isNonInteractiveSession: false,
-			customSystemPrompt,
-			appendSystemPrompt,
-			refreshTools:computeTools,
-
-			},
-			getAppState: () => store.getState(),
-			resume,
-			setAppState,
-			setResponseLength: updater => {
-				setCompactUiState(prev => {
-					const responseLength = updater(prev.responseLength);
-					return {
+				return merged;
+			};
+			return {
+				abortController,
+				options: {
+					commands,
+					tools: computeTools(),
+					debug,
+					mcpClients: s.mcp.clients,
+					verbose: false,
+					thinkingConfig: { type: 'disabled' },
+					mainLoopModel,
+					isNonInteractiveSession: false,
+					customSystemPrompt,
+					appendSystemPrompt,
+					refreshTools: computeTools
+				},
+				getAppState: () => store.getState(),
+				resume,
+				setAppState,
+				setResponseLength: updater => {
+					setCompactUiState(prev => {
+						const responseLength = updater(prev.responseLength);
+						return {
+							...prev,
+							responseLength,
+							statusText:
+								prev.active && prev.streamMode === 'responding'
+									? '正在压缩'
+									: prev.statusText
+						};
+					});
+				},
+				setStreamMode: mode => {
+					setCompactUiState(prev => ({
 						...prev,
-						responseLength,
+						active: true,
+						streamMode: mode,
 						statusText:
-							prev.active && prev.streamMode === 'responding'
+							mode === 'responding'
 								? '正在压缩'
-								: prev.statusText
-					};
-				});
-			},
-			setStreamMode: mode => {
-				setCompactUiState(prev => ({
-					...prev,
-					active: true,
-					streamMode: mode,
-					statusText:
-						mode === 'responding'
-							? '正在压缩'
-							: prev.statusText ?? '正在压缩'
-				}));
-			},
-			onCompactProgress: handleCompactProgress,
-			messages,
-			setToolJSX,
-			setCompletedTurnFooters,
-			resetMainScroll,
-			setMessages,
-			updateFileHistoryState(updater: (prev: FileHistoryState) => FileHistoryState) {
-			// Perf: skip the setState when the updater returns the same reference
-			// (e.g. fileHistoryTrackEdit returns `state` when the file is already
-			// tracked). Otherwise every no-op call would notify all store listeners.
-			setAppState(prev => {
-				const updated = updater(prev.fileHistory  as FileHistoryState);
-				if (updated === prev.fileHistory) return prev;
-				return { ...prev, fileHistory: updated };
-			});
-			},
-			setConversationId,
-			readFileState: readFileState.current,
-			onChangeAPIKey: () => {
-				const settings = getInitialSettings();
-				setAppState(prev => ({
-					...prev,
-					settings,
-					mainLoopModel:
-						typeof settings.model === 'string'
-							? settings.model
-							: prev.mainLoopModel,
-				}));
-			}
+								: (prev.statusText ?? '正在压缩')
+					}));
+				},
+				onCompactProgress: handleCompactProgress,
+				messages,
+				setToolJSX,
+				setCompletedTurnFooters,
+				resetMainScroll,
+				setMessages,
+				updateFileHistoryState(
+					updater: (prev: FileHistoryState) => FileHistoryState
+				) {
+					// Perf: skip the setState when the updater returns the same reference
+					// (e.g. fileHistoryTrackEdit returns `state` when the file is already
+					// tracked). Otherwise every no-op call would notify all store listeners.
+					setAppState(prev => {
+						const updated = updater(
+							prev.fileHistory as FileHistoryState
+						);
+						if (updated === prev.fileHistory) return prev;
+						return { ...prev, fileHistory: updated };
+					});
+				},
+				setConversationId,
+				readFileState: readFileState.current,
+				onChangeAPIKey: () => {
+					const settings = getInitialSettings();
+					setAppState(prev => ({
+						...prev,
+						settings,
+						mainLoopModel:
+							typeof settings.model === 'string'
+								? settings.model
+								: prev.mainLoopModel
+					}));
+				}
 			};
 		},
 		[
-		 commands,
-      debug,
-      store,
-	  setConversationId,
-      setAppState,
-      setMessages,
-      disabled,
-	  resume,
-      customSystemPrompt,
-      appendSystemPrompt,
-      activeTools,
-      setToolJSX,
-      handleCompactProgress,
-		],
+			commands,
+			debug,
+			store,
+			setConversationId,
+			setAppState,
+			setMessages,
+			disabled,
+			resume,
+			customSystemPrompt,
+			appendSystemPrompt,
+			activeTools,
+			setToolJSX,
+			handleCompactProgress
+		]
 	);
 	const onQueryImpl = useCallback(
 		async (
@@ -3081,20 +3325,24 @@ const getToolUseContext = useCallback(
 				messagesIncludingNewMessages,
 				messagesIncludingNewMessages,
 				abortController,
-				mainLoopModelParam,
-      		);
-			const { tools: freshTools , mcpClients: freshMcpClients} = toolUseContext.options;
-			const [defaultSystemPrompt, baseUserContext,systemContext] = await Promise.all([
-				getSystemPrompt(freshTools, mainLoopModelParam,       
-					[],
-					freshMcpClients,
-			),
-				getUserContext()
-				,getSystemContext(),
-			]); 
+				mainLoopModelParam
+			);
+			const { tools: freshTools, mcpClients: freshMcpClients } =
+				toolUseContext.options;
+			const [defaultSystemPrompt, baseUserContext, systemContext] =
+				await Promise.all([
+					getSystemPrompt(
+						freshTools,
+						mainLoopModelParam,
+						[],
+						freshMcpClients
+					),
+					getUserContext(),
+					getSystemContext()
+				]);
 
 			const userContext = {
-				...baseUserContext,
+				...baseUserContext
 			};
 			const systemPrompt = buildEffectiveSystemPrompt({
 				toolUseContext,
@@ -3136,8 +3384,7 @@ const getToolUseContext = useCallback(
 			abortController: AbortController,
 			shouldQuery: boolean,
 			additionalAllowedTools: string[],
-			mainLoopModel: string,
-	
+			mainLoopModel: string
 		): Promise<void> => {
 			const startedAt = Date.now();
 			if (!queryGuard.getSnapshot()) {
@@ -3172,7 +3419,6 @@ const getToolUseContext = useCallback(
 			});
 			const latestMessages = messagesRef.current;
 			try {
-				
 				await onQueryImpl(
 					latestMessages,
 					newMessages,
@@ -3182,7 +3428,7 @@ const getToolUseContext = useCallback(
 					mainLoopModel
 				);
 			} finally {
-				if (queryGuard.end(thisGeneration) ) {
+				if (queryGuard.end(thisGeneration)) {
 					const durationMs = Date.now() - startedAt;
 					setLastQueryCompletionTime(Date.now());
 					setCompletedTurnFooters(oldFooters => [
@@ -3191,7 +3437,11 @@ const getToolUseContext = useCallback(
 							afterMessageCount: messagesRef.current.length,
 							text: buildTurnDurationLine(
 								durationMs,
-								Math.max(8, (columns || process.stdout.columns || 80) - 4)
+								Math.max(
+									8,
+									(columns || process.stdout.columns || 80) -
+										4
+								)
 							)
 						}
 					]);
@@ -3236,8 +3486,8 @@ const getToolUseContext = useCallback(
 					abortController.signal.reason === 'user-cancel' &&
 					!queryGuard.isActive &&
 					inputValueRef.current === '' &&
-					getCommandQueueLength() === 0 
-					) {
+					getCommandQueueLength() === 0
+				) {
 					const msgs = messagesRef.current;
 					const lastUserMsg = msgs.findLast(
 						(message): message is UserMessage =>
@@ -3250,7 +3500,7 @@ const getToolUseContext = useCallback(
 							// The submit is being undone — undo its history entry too,
 							// otherwise Up-arrow shows the restored text twice.
 							removeLastFromHistory();
-							restoreMessageSyncRef.current(lastUserMsg );
+							restoreMessageSyncRef.current(lastUserMsg);
 						}
 					}
 				}
@@ -3265,75 +3515,88 @@ const getToolUseContext = useCallback(
 	// stale closures.
 	const rewindConversationTo = useCallback(
 		(message: UserMessage) => {
-		const prev = messagesRef.current;
-		const messageIndex = prev.lastIndexOf(message);
-		if (messageIndex === -1) return;
+			const prev = messagesRef.current;
+			const messageIndex = prev.lastIndexOf(message);
+			if (messageIndex === -1) return;
 
-		setMessages(prev.slice(0, messageIndex));//恢复
-		// Careful, this has to happen after setMessages
-		setConversationId(randomUUID());
-		// Reset cached microcompact state so stale pinned cache edits
-		// don't reference tool_use_ids from truncated messages
-		resetMicrocompactState();
+			setMessages(prev.slice(0, messageIndex)); //恢复
+			// Careful, this has to happen after setMessages
+			setConversationId(randomUUID());
+			// Reset cached microcompact state so stale pinned cache edits
+			// don't reference tool_use_ids from truncated messages
+			resetMicrocompactState();
 
-		// Restore state from the message we're rewinding to
-		const permMode = message.permissionMode as InternalPermissionMode | undefined;
-		setAppState(prev => ({
-			...prev,
-			// Restore permission mode from the message
-			toolPermissionContext:
-			permMode && prev.toolPermissionContext.mode !== permMode
-				? {
-					...prev.toolPermissionContext,
-					mode: permMode,
+			// Restore state from the message we're rewinding to
+			const permMode = message.permissionMode as
+				| InternalPermissionMode
+				| undefined;
+			setAppState(prev => ({
+				...prev,
+				// Restore permission mode from the message
+				toolPermissionContext:
+					permMode && prev.toolPermissionContext.mode !== permMode
+						? {
+								...prev.toolPermissionContext,
+								mode: permMode
+							}
+						: prev.toolPermissionContext,
+				// Clear stale prompt suggestion from previous conversation state
+				promptSuggestion: {
+					text: null,
+					promptId: null,
+					shownAt: 0,
+					acceptedAt: 0,
+					generationRequestId: null
 				}
-				: prev.toolPermissionContext,
-			// Clear stale prompt suggestion from previous conversation state
-			promptSuggestion: {
-			text: null,
-			promptId: null,
-			shownAt: 0,
-			acceptedAt: 0,
-			generationRequestId: null,
-			},
-		}));
+			}));
 		},
-		[setMessages, setAppState],
+		[setMessages, setAppState]
 	);
 	// Synchronous rewind + input population. Used directly by auto-restore on
 	// interrupt (so React batches with the abort's setMessages → single render,
 	// no flicker). MessageSelector wraps this in setImmediate via handleRestoreMessage.
 	const restoreMessageSync = useCallback(
 		(message: UserMessage) => {
-		rewindConversationTo(message);
+			rewindConversationTo(message);
 
-		const r = textForResubmit(message);
-		if (r) {
-			setInputValue(r.text);
-			setInputMode(r.mode);
-		}
-
-		// Restore pasted images
-		if (Array.isArray(message.message.content) && message.message.content.some(block => block.type === 'image')) {
-			const imageBlocks: Array<ImageBlockParam> = message.message.content.filter(block => block.type === 'image');
-			if (imageBlocks.length > 0) {
-			const newPastedContents: Record<number, PastedContent> = {};
-			imageBlocks.forEach((block, index) => {
-				if (block.source.type === 'base64') {
-				const id = (message.imagePasteIds as number[] | undefined)?.[index] ?? index + 1;
-				newPastedContents[id] = {
-					id,
-					type: 'image',
-					content: block.source.data,
-					mediaType: block.source.media_type,
-				};
-				}
-			});
-			setPastedContents(newPastedContents);
+			const r = textForResubmit(message);
+			if (r) {
+				setInputValue(r.text);
+				setInputMode(r.mode);
 			}
-		}
+
+			// Restore pasted images
+			if (
+				Array.isArray(message.message.content) &&
+				message.message.content.some(block => block.type === 'image')
+			) {
+				const imageBlocks: Array<ImageBlockParam> =
+					message.message.content.filter(
+						block => block.type === 'image'
+					);
+				if (imageBlocks.length > 0) {
+					const newPastedContents: Record<number, PastedContent> = {};
+					imageBlocks.forEach((block, index) => {
+						if (block.source.type === 'base64') {
+							const id =
+								(
+									message.imagePasteIds as
+										| number[]
+										| undefined
+								)?.[index] ?? index + 1;
+							newPastedContents[id] = {
+								id,
+								type: 'image',
+								content: block.source.data,
+								mediaType: block.source.media_type
+							};
+						}
+					});
+					setPastedContents(newPastedContents);
+				}
+			}
 		},
-		[rewindConversationTo, setInputValue],
+		[rewindConversationTo, setInputValue]
 	);
 	restoreMessageSyncRef.current = restoreMessageSync;
 
@@ -3342,9 +3605,13 @@ const getToolUseContext = useCallback(
 	// at the top of the screen.
 	const handleRestoreMessage = useCallback(
 		async (message: UserMessage) => {
-		setImmediate((restore, message) => restore(message), restoreMessageSync, message);
+			setImmediate(
+				(restore, message) => restore(message),
+				restoreMessageSync,
+				message
+			);
 		},
-		[restoreMessageSync],
+		[restoreMessageSync]
 	);
 	const onSubmit = useCallback(
 		async (value: string) => {
@@ -3367,8 +3634,8 @@ const getToolUseContext = useCallback(
 								isCommandEnabled(cmd) &&
 								(cmd.name === slashCommandName ||
 									cmd.aliases?.includes(slashCommandName) ||
-									getCommandName(cmd) === slashCommandName),
-					  )
+									getCommandName(cmd) === slashCommandName)
+						)
 					: undefined;
 			const shouldSkipPromptHistory =
 				matchingSlashCommand?.type === 'local-jsx' &&
@@ -3380,12 +3647,14 @@ const getToolUseContext = useCallback(
 				const spaceIndex = slashSpaceIndex;
 				const commandName = slashCommandName;
 				const commandArgs =
-					spaceIndex === -1 ? '' : trimmedInput.slice(spaceIndex + 1).trim();
+					spaceIndex === -1
+						? ''
+						: trimmedInput.slice(spaceIndex + 1).trim();
 				// Find matching command - treat as immediate if:
 				// 1. Command has `immediate: true`, OR
 				// 2. Command was triggered via keybinding (fromKeybinding option)
 				const matchingCommand = matchingSlashCommand;
-				const shouldTreatAsImmediate =  (matchingCommand?.immediate);
+				const shouldTreatAsImmediate = matchingCommand?.immediate;
 				// if (matchingCommand && shouldTreatAsImmediate && matchingCommand.type === 'local-jsx') {
 				// const pastedTextRefs = parseReferences(input).filter(r => pastedContents[r.id]?.type === 'text');
 				// const pastedTextCount = pastedTextRefs.length;
@@ -3439,14 +3708,13 @@ const getToolUseContext = useCallback(
 			if (!shouldSkipPromptHistory) {
 				addToHistory({
 					display: inputMode === 'bash' ? `!${value}` : value,
-					pastedContents: pastedContents,
+					pastedContents: pastedContents
 				});
 				// Add the just-submitted command to the front of the ghost-text
 				// cache so it's suggested immediately (not after the 60s TTL).
 				if (inputMode === 'bash') {
 					// prependToShellHistoryCache(inputValue.trim());
 				}
-
 			}
 			resetHistory();
 			setAlertMessage(null);
@@ -3465,7 +3733,7 @@ const getToolUseContext = useCallback(
 					clearBuffer: () => {
 						setCursorSyncKey(prev => prev + 1);
 					},
-					resetHistory,
+					resetHistory
 				},
 				setAbortController,
 				getToolUseContext,
@@ -3479,7 +3747,6 @@ const getToolUseContext = useCallback(
 				queryGuard,
 				ideSelection
 			});
-			
 		},
 		[
 			commands,
@@ -3497,13 +3764,16 @@ const getToolUseContext = useCallback(
 			setInputMode
 		]
 	);
-	
+
 	const terminalColumns = columns || process.stdout.columns || 80;
 	const terminalRows = rows || process.stdout.rows || 24;
 	const messageWidth = Math.max(8, terminalColumns - 4);
 	const transcriptColumnWidth = Math.max(
 		72,
-		Math.min(terminalColumns - 4, terminalColumns - (terminalColumns >= 120 ? 8 : 4))
+		Math.min(
+			terminalColumns - 4,
+			terminalColumns - (terminalColumns >= 120 ? 8 : 4)
+		)
 	);
 	// The prompt row is already inside outer paddingX=1, and the leading "› "
 	// consumes 2 columns. The input itself should use the remaining content width.
@@ -3523,7 +3793,8 @@ const getToolUseContext = useCallback(
 		const previousActiveToolUseConfirm =
 			previousActiveToolUseConfirmRef.current;
 		const permissionStateChanged =
-			Boolean(previousActiveToolUseConfirm) !== Boolean(activeToolUseConfirm);
+			Boolean(previousActiveToolUseConfirm) !==
+			Boolean(activeToolUseConfirm);
 		previousActiveToolUseConfirmRef.current = activeToolUseConfirm;
 
 		if (permissionStateChanged) {
@@ -3534,22 +3805,96 @@ const getToolUseContext = useCallback(
 	// inherit MCPTool's renderers; using only activeTools makes lookup fail and
 	// falls back to dumping the raw tool_result JSON into the main transcript.
 	const renderTools = mergedTools;
+	const renderMessages = useMemo<RenderableMessage[]>(() => {
+		if (isTranscriptMode) return messages as RenderableMessage[];
+		const normalized = normalizeMessages(messages) as RenderableMessage[];
+		const collapsed = collapseReadSearchGroups(
+			normalized.filter(message => message.type !== 'progress'),
+			renderTools
+		);
+		const replacementByUuid = new Map<string, RenderableMessage>();
+		const consumedUuids = new Set<string>();
+		const collapsedToolUseIds = new Set<string>();
+		for (const message of collapsed) {
+			if (message.type !== 'collapsed_read_search') {
+				replacementByUuid.set(message.uuid, message);
+				continue;
+			}
+			const firstUuid = message.messages[0]?.uuid;
+			if (firstUuid) replacementByUuid.set(firstUuid, message);
+			for (const member of message.messages)
+				consumedUuids.add(member.uuid);
+			for (const id of getToolUseIdsFromCollapsedGroup(message)) {
+				collapsedToolUseIds.add(id);
+			}
+		}
+
+		const result: RenderableMessage[] = [];
+		for (const message of normalized) {
+			if (message.type === 'progress') {
+				const toolUseId = getProgressMessageToolUseId(
+					message as ProgressMessage<ToolProgressData>
+				);
+				if (!toolUseId || !collapsedToolUseIds.has(toolUseId))
+					result.push(message);
+				continue;
+			}
+			const replacement = replacementByUuid.get(message.uuid);
+			if (replacement) result.push(replacement);
+			else if (!consumedUuids.has(message.uuid)) {
+				// UUIDs are not a sufficient de-duplication key here. Message
+				// normalization can derive a new UUID for multi-block user
+				// messages (images are a common example), while the tool result
+				// still belongs to a collapsed group by tool_use_id. If it leaks
+				// through, the collapsed summary is followed by the complete raw
+				// Read/Grep output, producing duplicate text and terminal ghosts.
+				if (
+					message.type === 'user' &&
+					Array.isArray(message.message?.content)
+				) {
+					const resultIds = message.message.content.filter(
+						(
+							block
+						): block is typeof block & {
+							type: 'tool_result';
+							tool_use_id: string;
+						} =>
+							block.type === 'tool_result' &&
+							typeof block.tool_use_id === 'string'
+					);
+					if (
+						resultIds.length > 0 &&
+						resultIds.every(block =>
+							collapsedToolUseIds.has(block.tool_use_id)
+						)
+					) {
+						continue;
+					}
+				}
+				result.push(message);
+			}
+		}
+		return result;
+	}, [messages, renderTools, isTranscriptMode]);
 	const baseViewportMessages = useMemo(
-		() => buildViewportMessages(
-			messages,
-			renderTools,
-			completedTurnFooters,
-			false,
-			Date.now()
-		),
+		() =>
+			buildViewportMessages(
+				renderMessages,
+				renderTools,
+				completedTurnFooters,
+				false,
+				Date.now(),
+				loading
+			),
 		[
-			messages,
+			renderMessages,
 			renderTools,
 			completedTurnFooters,
-			isTranscriptMode
+			isTranscriptMode,
+			loading
 		]
 	);
-	  const [remountKey, setRemountKey] = useState(0);
+	const [remountKey, setRemountKey] = useState(0);
 	const streamingPlaceholder = useMemo(() => {
 		if (loading && streamingAssistant.placeholderId !== null) {
 			if (streamingAssistant.text.trim().length > 0) {
@@ -3571,7 +3916,12 @@ const getToolUseContext = useCallback(
 			}
 		}
 		return null;
-	}, [loading, streamingAssistant.placeholderId, streamingAssistant.text, streamingAssistant.pendingToolCalls]);
+	}, [
+		loading,
+		streamingAssistant.placeholderId,
+		streamingAssistant.text,
+		streamingAssistant.pendingToolCalls
+	]);
 
 	const viewportMessages = useMemo(() => {
 		const nextMessages = shouldAppendStreamingPlaceholder(
@@ -3596,7 +3946,8 @@ const getToolUseContext = useCallback(
 		(streamingAssistant.text.trim().length > 0 ||
 			streamingAssistant.pendingToolCalls.length > 0);
 
-	const { model: modelLabel, effort: effortLabel } = useTranscriptHeaderInfo();
+	const { model: modelLabel, effort: effortLabel } =
+		useTranscriptHeaderInfo();
 	// The welcome card becomes terminal scrollback once a conversation grows.
 	// Keep its identity fixed for the session: updating the model text in an
 	// already-scrolled card forces Ink to repaint rows it can no longer reach,
@@ -3604,13 +3955,13 @@ const getToolUseContext = useCallback(
 	const initialWelcomeHeaderRef = useRef({
 		cwd: cwd(),
 		model: modelLabel,
-		effort: effortLabel,
+		effort: effortLabel
 	});
 	if (messages.length === 0) {
 		initialWelcomeHeaderRef.current = {
 			...initialWelcomeHeaderRef.current,
 			model: modelLabel,
-			effort: effortLabel,
+			effort: effortLabel
 		};
 	}
 	const welcomeHeader = useMemo(
@@ -3624,39 +3975,35 @@ const getToolUseContext = useCallback(
 	);
 	const highlightInputChrome =
 		isTerminalFocused && loading && !activeToolUseConfirm;
-	const thinkingStatusText =
-		'Efrex 正在思考';
-	const statusText = showSpinner && !hasInlineLoadingPlaceholder
-		? apiRetryUiState.active
-			? apiRetryUiState.statusText
-			: compactUiState.active
-			? compactUiState.statusText
-			: streamingAssistant.text.trim().length > 0
-				? 'Efrex 正在生成回复...'
-				: streamingAssistant.pendingToolCalls.length > 0
-					? 'Efrex 正在请求工具...'
-					: streamingAssistant.streamMode === 'thinking'
-						? thinkingStatusText
-						: 'Efrex 正在思考...'
-		: null;
+	const thinkingStatusText = 'Efrex 正在思考';
+	const statusText =
+		showSpinner && !hasInlineLoadingPlaceholder
+			? apiRetryUiState.active
+				? apiRetryUiState.statusText
+				: compactUiState.active
+					? compactUiState.statusText
+					: streamingAssistant.text.trim().length > 0
+						? 'Efrex 正在生成回复...'
+						: streamingAssistant.streamMode === 'thinking'
+							? thinkingStatusText
+							: 'Efrex 正在思考...'
+			: null;
 	const statusMode = showSpinner
 		? apiRetryUiState.active
 			? 'requesting'
 			: compactUiState.active
-			? compactUiState.streamMode === 'requesting'
-				? 'requesting'
-				: 'default'
-			: streamingAssistant.pendingToolCalls.length > 0
-				? 'requesting'
-				: 'default'
+				? compactUiState.streamMode === 'requesting'
+					? 'requesting'
+					: 'default'
+				: streamingAssistant.pendingToolCalls.length > 0
+					? 'requesting'
+					: 'default'
 		: null;
-	const statusKind =
-		apiRetryUiState.active
-			? 'retry'
-			: compactUiState.active
-				? 'compact'
-				: 'default';
-
+	const statusKind = apiRetryUiState.active
+		? 'retry'
+		: compactUiState.active
+			? 'compact'
+			: 'default';
 
 	const commandSelectorQuery = getSlashCommandQuery(inputValue.trim());
 	const visibleCommandWindow = getVisibleWindow(
@@ -3681,68 +4028,69 @@ const getToolUseContext = useCallback(
 		commandSelectorWidth - commandNameWidth - 4
 	);
 	const bashInputAccentColor = 'ansi:magentaBright';
-	const inputRuleColor =
-		inputMode === 'bash' ? bashInputAccentColor : 'gray';
-	const inputPromptColor = inputMode === 'bash'
-		? bashInputAccentColor
-		: !isTerminalFocused
-			? 'gray'
-			: activeToolUseConfirm
+	const inputRuleColor = inputMode === 'bash' ? bashInputAccentColor : 'gray';
+	const inputPromptColor =
+		inputMode === 'bash'
+			? bashInputAccentColor
+			: !isTerminalFocused
 				? 'gray'
-				: loading
-					? 'ansi:blueBright'
-					: 'ansi:greenBright';
+				: activeToolUseConfirm
+					? 'gray'
+					: loading
+						? 'ansi:blueBright'
+						: 'ansi:greenBright';
 	const inputPromptPrefix = inputMode === 'bash' ? '! ' : '› ';
-  // Process queued commands when query completes and queue has items
+	// Process queued commands when query completes and queue has items
 
 	const executeQueuedInput = useCallback(
 		async (queuedCommands: QueuedCommand[]) => {
-		await handlePromptSubmit({
-			helpers: {
-			setCursorOffset: () => {},
-			clearBuffer: () => {},
-			resetHistory: () => {},
-			},
-			setToolJSX,
+			await handlePromptSubmit({
+				helpers: {
+					setCursorOffset: () => {},
+					clearBuffer: () => {},
+					resetHistory: () => {}
+				},
+				setToolJSX,
+				queryGuard,
+				commands,
+				onInputChange: () => {},
+				setPastedContents: () => {},
+				getToolUseContext,
+				messages,
+				mainLoopModel,
+				setAbortController,
+				onQuery,
+				setAppState,
+				onBeforeQuery,
+				setMessages,
+				queuedCommands,
+				ideSelection
+			});
+		},
+		[
 			queryGuard,
 			commands,
-			onInputChange: () => {},
-			setPastedContents: () => {},
 			getToolUseContext,
 			messages,
 			mainLoopModel,
+			canUseTool,
 			setAbortController,
 			onQuery,
 			setAppState,
-			onBeforeQuery,
-			setMessages,
-			queuedCommands,
-			ideSelection
-		});
-		},
-		[
-		queryGuard,
-		commands,
-		getToolUseContext,
-		messages,
-		mainLoopModel,
-		canUseTool,
-		setAbortController,
-		onQuery,
-		setAppState,
-		onBeforeQuery,
-		],
+			onBeforeQuery
+		]
 	);
 
 	useQueueProcessor({
 		executeQueuedInput,
-		queryGuard,
+		queryGuard
 	});
 	const toolPermissionOverlay = activeToolUseConfirm ? (
 		<PermissionRequest
 			key={activeToolUseConfirm.toolUseID}
 			onDone={shiftToolUseConfirmQueue}
 			onReject={handlePermissionReject}
+			onTrustSession={trustPermissionSession}
 			toolUseConfirm={activeToolUseConfirm}
 			toolUseContext={activeToolUseConfirm.toolUseContext}
 			verbose={false}
@@ -3752,18 +4100,16 @@ const getToolUseContext = useCallback(
 	) : null;
 	const bottomContent = (
 		<Box flexDirection="column" width="100%">
-			{showSpinner &&
-			!activeToolUseConfirm &&
-			statusText ? (
+			{showSpinner && !activeToolUseConfirm && statusText ? (
 				<StatusAnimationRow
 					statusText={statusText}
 					statusMode={statusMode}
 					statusKind={statusKind}
 					startedAtMs={loadingStartTimeRef.current}
 					isThinking={streamingAssistant.streamMode === 'thinking'}
-					thinkingEffort={
-						String(appState.effortValue ?? getEffortLevel())
-					}
+					thinkingEffort={String(
+						appState.effortValue ?? getEffortLevel()
+					)}
 					toolCount={streamingAssistant.pendingToolCalls.length}
 					retryAtMs={apiRetryUiState.retryAtMs}
 				/>
@@ -3798,7 +4144,11 @@ const getToolUseContext = useCallback(
 								width={promptInputWidth}
 								maxVisibleLines={maxPromptInputRows}
 								cursorSyncKey={cursorSyncKey}
-								isActive={!exitHint && !activeToolUseConfirm && !toolJSX?.isLocalJSXCommand}
+								isActive={
+									!exitHint &&
+									!activeToolUseConfirm &&
+									!toolJSX?.isLocalJSXCommand
+								}
 								suspendSubmit={showCommandSelector}
 								suspendVerticalArrows={showCommandSelector}
 								onChange={handleInputChange}
@@ -3806,12 +4156,14 @@ const getToolUseContext = useCallback(
 								onHistoryPrev={onHistoryUp}
 								onHistoryNext={onHistoryDown}
 								onCtrlC={handleCtrlC}
-								onCyclePermissionMode={handleCyclePermissionMode}
+								onCyclePermissionMode={
+									handleCyclePermissionMode
+								}
 								placeholder={
 									activeToolUseConfirm
 										? ''
 										: showSpinner
-											? '等待 query.ts 响应中...'
+											? ''
 											: 'Ask efrex anything...'
 								}
 								pastedContents={pastedContents}
@@ -3826,7 +4178,9 @@ const getToolUseContext = useCallback(
 							<Text color={inputRuleColor}>{inputRule}</Text>
 						</Box>
 						{inputMode === 'bash' ? (
-							<Text color={bashInputAccentColor}>! for bash mode</Text>
+							<Text color={bashInputAccentColor}>
+								! for bash mode
+							</Text>
 						) : null}
 						{showCommandSelector ? (
 							<Box
@@ -3843,16 +4197,20 @@ const getToolUseContext = useCallback(
 												height={1}
 											>
 												<Text dimColor>
-													{filteredCommands.length === 0 && index === 0
+													{filteredCommands.length ===
+														0 && index === 0
 														? ''
-														: ' '.repeat(commandSelectorWidth)}
+														: ' '.repeat(
+																commandSelectorWidth
+															)}
 												</Text>
 											</Box>
 										);
 									}
 									const actualIndex =
 										visibleCommandWindow.startIndex + index;
-									const selected = actualIndex === selectedCommandIndex;
+									const selected =
+										actualIndex === selectedCommandIndex;
 									const displayName = fitDisplay(
 										`/${getCommandName(command)}${command.argumentHint ? ` ${command.argumentHint}` : ''}`,
 										commandNameWidth
@@ -3867,22 +4225,29 @@ const getToolUseContext = useCallback(
 											flexDirection="row"
 											width="100%"
 										>
-												<Box width={2} flexShrink={0}>
-													<Text
-														color={selected ? COMMAND_ROW_SELECTED_ACCENT : COMMAND_ROW_MUTED}
-													>
-														{selected ? '› ' : '  '}
-													</Text>
-												</Box>
-												<Box width={commandNameWidth} flexShrink={0}>
-													<Text wrap="truncate-end">
-														{renderCommandDisplayName(
-															command,
-															displayName,
-															commandSelectorQuery,
-															selected
-														)}
-													</Text>
+											<Box width={2} flexShrink={0}>
+												<Text
+													color={
+														selected
+															? COMMAND_ROW_SELECTED_ACCENT
+															: COMMAND_ROW_MUTED
+													}
+												>
+													{selected ? '› ' : '  '}
+												</Text>
+											</Box>
+											<Box
+												width={commandNameWidth}
+												flexShrink={0}
+											>
+												<Text wrap="truncate-end">
+													{renderCommandDisplayName(
+														command,
+														displayName,
+														commandSelectorQuery,
+														selected
+													)}
+												</Text>
 											</Box>
 											<Box width={2} flexShrink={0}>
 												<Text dimColor={!selected}>
@@ -3890,9 +4255,9 @@ const getToolUseContext = useCallback(
 												</Text>
 											</Box>
 											<Box flexGrow={1} flexShrink={1}>
-														<Text
-															dimColor={!selected}
-															color={COMMAND_ROW_DESC}
+												<Text
+													dimColor={!selected}
+													color={COMMAND_ROW_DESC}
 												>
 													{renderHighlightedText(
 														description,
@@ -3915,7 +4280,10 @@ const getToolUseContext = useCallback(
 								>
 									<Text color={permissionModeColor}>
 										{permissionModeLabel}
-										<Text color="ansi:blackBright"> · Shift+Tab</Text>
+										<Text color="ansi:blackBright">
+											{' '}
+											· Shift+Tab
+										</Text>
 									</Text>
 									<IdeStatusIndicator
 										ideSelection={ideSelection}
@@ -3960,11 +4328,16 @@ const getToolUseContext = useCallback(
 					<Text color="#e5e7eb" bold>
 						Transcript
 					</Text>
-					<Text color="#6b7280">
-						{process.cwd()}
-					</Text>
+					<Text color="#6b7280">{process.cwd()}</Text>
 					<Text color="#4b5563">
-						{modelLabel} · {transcriptStats.steps} steps · {transcriptStats.tools} tools{transcriptStats.slashCommands > 0 ? ` · ${transcriptStats.slashCommands} slash` : ''}{transcriptStats.bashCommands > 0 ? ` · ${transcriptStats.bashCommands} bash` : ''}
+						{modelLabel} · {transcriptStats.steps} steps ·{' '}
+						{transcriptStats.tools} tools
+						{transcriptStats.slashCommands > 0
+							? ` · ${transcriptStats.slashCommands} slash`
+							: ''}
+						{transcriptStats.bashCommands > 0
+							? ` · ${transcriptStats.bashCommands} bash`
+							: ''}
 					</Text>
 					<Text color="#374151">
 						{'─'.repeat(Math.max(24, transcriptColumnWidth))}
@@ -3993,21 +4366,16 @@ const getToolUseContext = useCallback(
 	const transcriptBottom = (
 		<Box flexDirection="column" flexShrink={0} paddingTop={1}>
 			<Text color="#4b5563">
-				Ctrl+O / Esc close · Ctrl+B/F page · Home/End jump · j/k navigate · Tab collapse Tool
+				Ctrl+O / Esc close · Ctrl+B/F page · Home/End jump · j/k
+				navigate · Tab collapse Tool
 			</Text>
 		</Box>
 	);
 
 	if (isTranscriptMode) {
 		return (
-			<AlternateScreen
-				mouseTracking
-				preserveMainScreenOnExit
-			>
-				<ScrollKeybindingHandler
-					scrollRef={scrollRef}
-					isActive
-				/>
+			<AlternateScreen mouseTracking preserveMainScreenOnExit>
+				<ScrollKeybindingHandler scrollRef={scrollRef} isActive />
 				<FullscreenLayout
 					scrollRef={scrollRef}
 					scrollable={transcriptScrollableContent}
@@ -4020,25 +4388,30 @@ const getToolUseContext = useCallback(
 
 	if (isFullscreenEnvEnabled()) {
 		return (
-			<MCPConnectionManager key={remountKey} dynamicMcpConfig={dynamicMcpConfig} isStrictMcpConfig={strictMcpConfig}>
-			<AlternateScreen mouseTracking>
-				<ScrollKeybindingHandler
-					scrollRef={scrollRef}
-					isActive
-				/>
-				<FullscreenLayout
-					scrollRef={scrollRef}
-					scrollable={scrollableContent}
-					overlay={toolPermissionOverlay}
-					bottom={bottomContent}
-				/>
-			</AlternateScreen>
-		</MCPConnectionManager>
+			<MCPConnectionManager
+				key={remountKey}
+				dynamicMcpConfig={dynamicMcpConfig}
+				isStrictMcpConfig={strictMcpConfig}
+			>
+				<AlternateScreen mouseTracking>
+					<ScrollKeybindingHandler scrollRef={scrollRef} isActive />
+					<FullscreenLayout
+						scrollRef={scrollRef}
+						scrollable={scrollableContent}
+						overlay={toolPermissionOverlay}
+						bottom={bottomContent}
+					/>
+				</AlternateScreen>
+			</MCPConnectionManager>
 		);
 	}
 
 	return (
-		<MCPConnectionManager key={remountKey} dynamicMcpConfig={dynamicMcpConfig} isStrictMcpConfig={strictMcpConfig}>
+		<MCPConnectionManager
+			key={remountKey}
+			dynamicMcpConfig={dynamicMcpConfig}
+			isStrictMcpConfig={strictMcpConfig}
+		>
 			<FullscreenLayout
 				scrollRef={scrollRef}
 				scrollable={scrollableContent}

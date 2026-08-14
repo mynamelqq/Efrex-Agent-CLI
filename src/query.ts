@@ -10,7 +10,11 @@ import { calculateTokenWarningState } from './services/compact/autoCompact.js'
 import { tokenCountWithEstimation } from './utils/tokens.js'
 import { getMessagesAfterCompactBoundary } from './utils/messages.js'
 import { isAutoCompactEnabled } from './services/compact/autoCompact.js'
-import { createAssistantAPIErrorMessage, createUserInterruptionMessage } from './utils/messages.js'
+import {
+  createAssistantAPIErrorMessage,
+  createUserInterruptionMessage,
+  createUserMessage,
+} from './utils/messages.js'
 import { queryModelWithStreaming } from './services/api/efrex.js'
 import { buildQueryConfig } from './query/config.js'
 import { ImageResizeError } from './utils/imageResizer.js'
@@ -79,6 +83,33 @@ function collectToolUseBlocks(assistantMessage: AssistantMessage): ToolUseBlock[
   return content.filter((block: { type?: string }) => block.type === 'tool_use') as ToolUseBlock[]
 }
 
+/**
+ * A stream can fail or be interrupted after emitting tool_use blocks but before
+ * their tools have produced results. Preserve the tool-use/result pairing so a
+ * resumed session never asks the model to repeat an apparently unfinished call.
+ */
+function* yieldMissingToolResultBlocks(
+  assistantMessages: AssistantMessage[],
+  errorMessage: string,
+): Generator<UserMessage, void> {
+  for (const assistantMessage of assistantMessages) {
+    for (const toolUse of collectToolUseBlocks(assistantMessage)) {
+      yield createUserMessage({
+        content: [
+          {
+            type: 'tool_result',
+            content: errorMessage,
+            is_error: true,
+            tool_use_id: toolUse.id,
+          },
+        ],
+        toolUseResult: errorMessage,
+        sourceToolAssistantUUID: assistantMessage.uuid,
+      })
+    }
+  }
+}
+
 export async function* query(
   params: QueryParams,
 ): AsyncGenerator<
@@ -142,7 +173,7 @@ async function* queryLoop(
 
     let tracking = autoCompactTracking
     messagesForQuery = await applyToolResultBudget(
-      state.messages,
+      messagesForQuery,
       toolUseContext.contentReplacementState,
       undefined,
       new Set(
@@ -219,7 +250,10 @@ async function* queryLoop(
         consecutiveFailures,
       }
     }
-    toolUseContext = { ...toolUseContext, messages: messagesForQuery }
+    toolUseContext = {
+      ...toolUseContext,
+      messages: messagesForQuery,
+    }
     const mediaRecoveryEnabled =reactiveCompact?.isReactiveCompactEnabled() ?? false//媒体恢复
      if (//没有进行自动压缩兜底，检查输入内容（消息）是否超出了模型的令牌（token）限制，如果超出则返回错误。
       !compactionResult &&
@@ -378,6 +412,10 @@ async function* queryLoop(
       }//循环
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error)
+      // The model may have already emitted tool_use blocks. Pair them before
+      // reporting the stream failure so persisted/resumed conversations remain
+      // valid and do not encourage the model to repeat those calls.
+      yield* yieldMissingToolResultBlocks(assistantMessages, errorMessage)
       if (error instanceof ImageResizeError) {
         yield createAssistantAPIErrorMessage({ content: error.message })
         return { reason: 'image_error' }
@@ -386,13 +424,28 @@ async function* queryLoop(
       return { reason: 'model_error', error }
     }
     if (toolUseContext.abortController.signal.aborted) {
+      // Drain the streaming executor before returning. It emits terminal
+      // tool_result blocks for queued or aborted tools, maintaining the
+      // required pairing with tool_use blocks already shown to the model.
+      if (streamingToolExecutor) {
+        for await (const update of streamingToolExecutor.getRemainingResults()) {
+          if (update.message) {
+            yield update.message
+          }
+        }
+      } else {
+        yield* yieldMissingToolResultBlocks(
+          assistantMessages,
+          'Interrupted by user',
+        )
+      }
       if (
         toolUseContext.abortController.signal.reason !== 'interrupt' &&
         toolResults.length === 0
       ) {
-          yield createUserInterruptionMessage({
-            toolUse: true,
-          })
+        yield createUserInterruptionMessage({
+          toolUse: true,
+        })
       }
       const nextTurnCountOnAbort = turnCount + 1
       if (maxTurns && nextTurnCountOnAbort > maxTurns) {
