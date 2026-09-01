@@ -89,6 +89,57 @@ function describeInput(input: unknown): string {
 	return '';
 }
 
+function getTaskActivityRows(message: CollapsedReadSearchGroup): Array<{
+	id: string;
+	kind: 'create' | 'update';
+	text: string;
+	detail?: string;
+	error: boolean;
+}> {
+	const results = new Map<string, { content: unknown; error: boolean }>();
+	for (const groupedMessage of message.messages) {
+		if (groupedMessage.type !== 'user' || !Array.isArray(groupedMessage.message?.content)) continue;
+		for (const block of groupedMessage.message.content) {
+			if (block.type === 'tool_result') {
+				results.set(block.tool_use_id, {
+					content: block.content,
+					error: block.is_error === true,
+				});
+			}
+		}
+	}
+
+	return getToolUseBlocks(message)
+		.filter(block => block.name === 'TaskCreate' || block.name === 'TaskUpdate')
+		.map(block => {
+			const input = (block.input ?? {}) as Record<string, unknown>;
+			const result = results.get(block.id);
+			const resultText = typeof result?.content === 'string' ? result.content : '';
+			const resultId = resultText.match(/Task #([^\s]+)/)?.[1];
+			const taskId =
+				typeof input.taskId === 'string' ? input.taskId : resultId;
+			if (block.name === 'TaskCreate') {
+				const subject = typeof input.subject === 'string' ? input.subject : '';
+				return {
+					id: block.id,
+					kind: 'create',
+					text: 'Created task',
+					error: result?.error ?? false,
+				};
+			}
+			const transition = resultText.match(/\(([^()]+)\s*→\s*([^()]+)\)/);
+			return {
+				id: block.id,
+				kind: 'update',
+				text: 'Updated task',
+				detail: transition
+					? `status: ${transition[1]} → ${transition[2]}`
+					: undefined,
+				error: result?.error ?? false,
+			};
+		});
+}
+
 export function CollapsedReadSearchContent({
 	message,
 	inProgressToolUseIDs,
@@ -117,6 +168,30 @@ export function CollapsedReadSearchContent({
 			(fallbackHint ? getDisplayPath(fallbackHint) : message.searchArgs.at(-1)),
 		MIN_HINT_DISPLAY_MS,
 	);
+	const taskActivities = getTaskActivityRows(message);
+	const createActivities = taskActivities.filter(activity => activity.kind === 'create');
+	const updateActivities = taskActivities.filter(activity => activity.kind === 'update');
+	const visibleTaskActivities = [
+		...(createActivities.length > 1
+			? [{
+					id: `task-create-summary-${createActivities.map(activity => activity.id).join('-')}`,
+					text: `Created ${createActivities.length} tasks`,
+					error: createActivities.some(activity => activity.error),
+					active: createActivities.some(activity => inProgressToolUseIDs.has(activity.id)),
+				}]
+			: createActivities.map(activity => ({
+					...activity,
+					active: inProgressToolUseIDs.has(activity.id),
+				}))),
+		...(updateActivities.length > 0
+			? [{
+					id: `task-update-summary-${updateActivities.map(activity => activity.id).join('-')}`,
+					text: `Updated ${updateActivities.length} task${updateActivities.length === 1 ? '' : 's'}`,
+					error: updateActivities.some(activity => activity.error),
+					active: updateActivities.some(activity => inProgressToolUseIDs.has(activity.id)),
+				}]
+			: []),
+	];
 
 	if (verbose) {
 		return (
@@ -148,17 +223,38 @@ export function CollapsedReadSearchContent({
 	if (message.memorySearchCount > 0) parts.push(`${verb('searching', 'searched')} memories`);
 	if (message.memoryWriteCount > 0) parts.push(`${verb('writing', 'wrote')} ${message.memoryWriteCount} ${message.memoryWriteCount === 1 ? 'memory' : 'memories'}`);
 
-	if (parts.length === 0) return null;
+	if (parts.length === 0 && visibleTaskActivities.length === 0) return null;
 	const summary = parts.join(', ');
-	const normalizedSummary = summary[0]!.toUpperCase() + summary.slice(1);
+	const normalizedSummary = summary
+		? summary[0]!.toUpperCase() + summary.slice(1)
+		: '';
 	return (
 		<Box flexDirection="column" backgroundColor={bg}>
-			<Box flexDirection="row">
-				<ToolUseLoader active={active} error={hasError} />
-				<Text dimColor={!active}>
-					{normalizedSummary}{active ? '… ' : ' '}<CtrlOToExpand />
-				</Text>
-			</Box>
+			{visibleTaskActivities.map(activity => (
+				<Box key={activity.id} flexDirection="column">
+					<Box flexDirection="row">
+						<ToolUseLoader
+							active={activity.active}
+							error={activity.error}
+						/>
+						<Text dimColor={activity.active}>
+							{activity.text}{activity.active ? '… ' : ' '}
+							<CtrlOToExpand />
+						</Text>
+					</Box>
+					{activity.detail ? (
+						<Text dimColor>{`  ${activity.detail}`}</Text>
+					) : null}
+				</Box>
+			))}
+			{normalizedSummary ? (
+				<Box flexDirection="row">
+					<ToolUseLoader active={active} error={hasError} />
+					<Text dimColor={!active}>
+						{normalizedSummary}{active ? '… ' : ' '}<CtrlOToExpand />
+					</Text>
+				</Box>
+			) : null}
 			{active && hint ? (
 				<Box flexDirection="row">
 					<Box width={5} flexShrink={0}><Text dimColor>{'  ⎿  '}</Text></Box>

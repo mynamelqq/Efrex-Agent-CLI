@@ -27,6 +27,7 @@ export type AppState = DeepImmutable<{
     settings: SettingsJson,
     verbose: boolean,
     advisorModel?: string,
+    expandedView: 'none' | 'tasks' 
     // TODO (ashwin): see if we can use utility-types DeepReadonly for this
     mcp: {
       clients: MCPServerConnection[]
@@ -113,6 +114,7 @@ export function getDefaultAppState(): AppState {
   const initialMode: PermissionMode ='default'
    return {
     mainLoopModel: getInitialModel(),
+    expandedView: 'none',
     settings: getInitialSettings(),
     verbose:false,
     inbox: {

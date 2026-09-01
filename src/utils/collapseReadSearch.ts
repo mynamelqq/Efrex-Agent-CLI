@@ -44,6 +44,8 @@ export type SearchOrReadResult = {
   isSearch: boolean
   isRead: boolean
   isList: boolean
+  /** Task V2 mutations are collapsed into concise activity rows. */
+  isTask?: boolean
   isREPL: boolean
   /** True if this is a Write/Edit targeting a memory file */
   isMemoryWrite: boolean
@@ -140,6 +142,19 @@ export function getToolSearchOrReadInfo(///哪些操作可以折叠
   toolInput: unknown,
   tools: Tools,
 ): SearchOrReadResult {
+
+  if (toolName === 'TaskCreate' || toolName === 'TaskUpdate') {
+    return {
+      isCollapsible: true,
+      isSearch: false,
+      isRead: false,
+      isList: false,
+      isTask: true,
+      isREPL: false,
+      isMemoryWrite: false,
+      isAbsorbedSilently: false,
+    }
+  }
 
   // 内存文件写入/编辑是可折叠的
   if (isMemoryWriteOrEdit(toolName, toolInput)) {//文件编辑和写入工具
@@ -296,6 +311,7 @@ function getCollapsibleToolInfo(
   isSearch: boolean
   isRead: boolean
   isList: boolean
+  isTask?: boolean
   isREPL: boolean
   isMemoryWrite: boolean
   isAbsorbedSilently: boolean
@@ -348,6 +364,7 @@ export function getSearchOrReadFromContent(
   isSearch: boolean
   isRead: boolean
   isList: boolean
+  isTask?: boolean
   isREPL: boolean
   isMemoryWrite: boolean
   isAbsorbedSilently: boolean
@@ -361,6 +378,7 @@ export function getSearchOrReadFromContent(
         isSearch: info.isSearch,
         isRead: info.isRead,
         isList: info.isList,
+        isTask: info.isTask,
         isREPL: info.isREPL,
         isMemoryWrite: info.isMemoryWrite,
         isAbsorbedSilently: info.isAbsorbedSilently,
@@ -393,6 +411,7 @@ type GroupAccumulator = {
   readOperationCount: number
   // Count of directory-listing operations (ls, tree, du)
   listCount: number
+  taskToolCount: number
   toolUseIds: Set<string>
   // Memory file operation counts (tracked separately from regular counts)
   memorySearchCount: number
@@ -432,6 +451,7 @@ function createEmptyGroup(): GroupAccumulator {//创建一个空的组累加器
     readFilePaths: new Set(),
     readOperationCount: 0,
     listCount: 0,
+    taskToolCount: 0,
     toolUseIds: new Set(),
     memorySearchCount: 0,
     memoryReadFilePaths: new Set(),
@@ -498,6 +518,7 @@ function createCollapsedGroup(
       totalReadCount - toolMemoryReadCount - teamMemReadCount,
     ),
     listCount: group.listCount,
+    taskToolCount: group.taskToolCount,
     // REPL operations are intentionally not collapsed (see isCollapsible: false at line 32),
     // so replCount in collapsed groups is always 0. The replCount field is kept for
     // sub-agent progress display in AgentTool/UI.tsx which has a separate code path.
@@ -693,7 +714,9 @@ export function collapseReadSearchGroups(
       // This is a collapsible tool use - type predicate narrows to CollapsibleMessage
       const toolInfo = getCollapsibleToolInfo(msg, tools)!//具体消息 比如是否读取 搜索
 
-      if (toolInfo.isMemoryWrite) {//
+      if (toolInfo.isTask) {
+        currentGroup.taskToolCount += countToolUses(msg)
+      } else if (toolInfo.isMemoryWrite) {//
         // Memory file write/edit — check if it's team memory
         const count = countToolUses(msg)
 

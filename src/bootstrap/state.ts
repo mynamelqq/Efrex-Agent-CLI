@@ -491,7 +491,9 @@ export function getQuestionPreviewFormat(): 'markdown' | 'html' | undefined {
 export function getLastMainRequestId(): string | undefined {
   return STATE.lastMainRequestId
 }
-
+export function getIsNonInteractiveSession(): boolean {
+  return STATE.isInteractive
+}
 export function setLastAPIRequestMessages(
   messages: BetaMessageStreamParams['messages'] | null,
 ): void {

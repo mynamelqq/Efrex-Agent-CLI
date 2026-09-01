@@ -414,7 +414,9 @@ export async function getAttachments(
         maybe('ide_selection', async () =>
           getSelectedLinesFromIDE(ideSelection, toolUseContext),
         ),
-
+        maybe('ide_opened_file', async () =>
+          getOpenedFileFromIDE(ideSelection, toolUseContext),
+        ),
       ]
 
 
@@ -713,6 +715,35 @@ async function getSelectedLinesFromIDE(
       filename: ideSelection.filePath,
       content: ideSelection.text,
       displayPath: relative(getCwd(), ideSelection.filePath),
+    },
+  ]
+}
+async function getOpenedFileFromIDE(
+  ideSelection: IDESelection | null,
+  toolUseContext: ToolUseContext,
+): Promise<Attachment[]> {
+  if (!ideSelection?.filePath || ideSelection.text) {
+    return []
+  }
+
+  const appState = toolUseContext.getAppState()
+  // if (isFileReadDenied(ideSelection.filePath, appState.toolPermissionContext)) {
+  //   return []
+  // }
+
+  // Get nested memory files
+  // const nestedMemoryAttachments = await getNestedMemoryAttachmentsForFile(
+  //   ideSelection.filePath,
+  //   toolUseContext,
+  //   appState,
+  // )
+
+  // 返回嵌套内存附件，后跟打开的文件附件
+  return [
+    // ...nestedMemoryAttachments,
+    {
+      type: 'opened_file_in_ide',
+      filename: ideSelection.filePath,
     },
   ]
 }

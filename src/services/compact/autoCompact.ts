@@ -14,6 +14,7 @@ import { compactConversation } from './compact.js'
 import { create } from 'lodash'
 import { CompactionResult,RecompactionInfo,ERROR_MESSAGE_USER_ABORT } from './compact.js'
 import { createDefaultGlobalConfig } from 'src/utils/config.js'
+import { getMaxOutputTokensForModel } from '../api/efrex.js'
 export type CacheSafeParams = {
   /** System prompt - must match parent for cache hits */
   systemPrompt: SystemPrompt
@@ -78,6 +79,17 @@ export async function shouldAutoCompact(
     model,
   )
   return isAboveAutoCompactThreshold
+}
+/**
+ * Estimate the maximum token growth a single turn can produce.
+ * Used for predictive autocompact checks before the API call.
+ */
+export function estimateMaxTurnGrowth(model: string): number {
+  const maxOutput = Math.min(
+    getMaxOutputTokensForModel(model),
+    MAX_OUTPUT_TOKENS_FOR_SUMMARY,
+  )
+  return maxOutput + TOOL_RESULT_GROWTH_ESTIMATE
 }
 export async function autoCompactIfNeeded(
   messages: Message[],

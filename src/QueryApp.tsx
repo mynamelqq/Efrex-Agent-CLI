@@ -153,6 +153,8 @@ import { MCPConnectionManager } from './services/mcp/MCPConnectionManager.js';
 import { IDESelection, useIdeSelection } from './hooks/useIdeSelection.js';
 import { useMergedTools } from './hooks/useMergedTools.js';
 import { mergeAndFilterTools } from './utils/toolPool.js';
+import { useTasksV2WithCollapseEffect } from './hooks/useTaskV2.js';
+import TaskListV2 from './components/TaskListV2.js';
 type ViewportMessage = {
 	id: number;
 	role: 'user' | 'assistant' | 'tool' | 'meta';
@@ -172,6 +174,14 @@ type ViewportMessage = {
 };
 
 type ViewportSliceAnchor = { key: string; idx: number } | null;
+// V2 task operations are represented by the persistent TaskListV2 panel.
+// They must not also become ordinary transcript rows (the generic renderer
+// otherwise falls back to the tool name when renderToolUseMessage() returns
+// null, producing repeated “● TaskCreate” lines).
+const TASK_TOOL_NAMES = new Set(['TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate']);
+function isTaskToolName(name: string | undefined): boolean {
+	return name !== undefined && TASK_TOOL_NAMES.has(name);
+}
 // 为接受 MCPServerConnection[] 的钩子提供稳定的空数组 — 避免在远程模式下每次渲染都创建新的 [] 字面量，这会导致 useEffect 依赖变化和无限重渲染循环。
 const EMPTY_MCP_CLIENTS: MCPServerConnection[] = [];
 
@@ -1031,6 +1041,9 @@ function getAssistantToolUseViewportMessages(
 				typeof typedBlock.name === 'string'
 					? typedBlock.name
 					: 'unknown_tool';
+			if (isTaskToolName(toolName)) {
+				return null;
+			}
 			// AskUserQuestion is rendered as its own interactive card below.  A
 			// separate tool-call row would expose an internal implementation name.
 			if (toolName === 'AskUserQuestion') {
@@ -1160,6 +1173,9 @@ function getAssistantViewportMessagesInContentOrder(
 				typeof typedBlock.name === 'string'
 					? typedBlock.name
 					: 'unknown_tool';
+			if (isTaskToolName(toolName)) {
+				return null;
+			}
 			if (toolName === 'AskUserQuestion') {
 				return null;
 			}
@@ -1903,12 +1919,15 @@ function buildStreamingPlaceholderText(
 	streamingAssistant: StreamingAssistantState
 ): string {
 	const sections: string[] = [];
+	const visibleToolCalls = streamingAssistant.pendingToolCalls.filter(
+		label => !isTaskToolName(label)
+	);
 
-	if (streamingAssistant.pendingToolCalls.length > 0) {
+	if (visibleToolCalls.length > 0) {
 		sections.push(
 			[
 				'Requesting tools',
-				...streamingAssistant.pendingToolCalls.map(
+				...visibleToolCalls.map(
 					label => `- ${label}`
 				)
 			].join('\n')
@@ -2058,6 +2077,9 @@ function messageToViewport(
 			const tool = toolUse
 				? findToolByName(tools, toolUse.name)
 				: undefined;
+			if (isTaskToolName(toolUse?.name)) {
+				return null;
+			}
 
 			if (toolResultBlock && !toolResultBlock.isError) {
 				const renderedContent = renderToolResultContent(
@@ -2180,6 +2202,9 @@ function messageToViewport(
 							typeof typedBlock.name === 'string'
 								? typedBlock.name
 								: 'unknown_tool';
+						if (isTaskToolName(toolName)) {
+							return null;
+						}
 						if (toolName === 'AskUserQuestion') {
 							return null;
 						}
@@ -2555,6 +2580,7 @@ export default function QueryApp({
 		},
 		[setDynamicMcpConfig]
 	);
+	const tasksV2 = useTasksV2WithCollapseEffect();
 	// IDE integration
 	const [ideSelection, setIDESelection] = useState<IDESelection | undefined>(
 		undefined
@@ -2939,6 +2965,16 @@ export default function QueryApp({
 				setScreen(current =>
 					current === 'transcript' ? 'prompt' : 'transcript'
 				);
+				return;
+			}
+
+			if (key.ctrl && input === 't' && tasksV2 && tasksV2.length > 0) {
+				event.stopImmediatePropagation();
+				setAppState(prev => ({
+					...prev,
+					expandedView:
+						prev.expandedView === 'tasks' ? 'none' : ('tasks' as const)
+				}));
 				return;
 			}
 
@@ -3904,11 +3940,18 @@ export default function QueryApp({
 					text: buildStreamingPlaceholderText(streamingAssistant),
 					animatePrefix: 'blink' as const
 				};
-			} else if (streamingAssistant.pendingToolCalls.length > 0) {
+			} else if (
+				streamingAssistant.pendingToolCalls.some(
+					label => !isTaskToolName(label)
+				)
+			) {
+				const visibleToolCalls = streamingAssistant.pendingToolCalls.filter(
+					label => !isTaskToolName(label)
+				);
 				return {
 					id: streamingAssistant.placeholderId,
 					role: 'tool' as const,
-					text: streamingAssistant.pendingToolCalls.join('\n'),
+					text: visibleToolCalls.join('\n'),
 					toolPhase: 'call' as const,
 					toolDisplayStyle: 'use' as const,
 					animatePrefix: 'blink' as const
@@ -3944,7 +3987,9 @@ export default function QueryApp({
 		loading &&
 		streamingAssistant.placeholderId !== null &&
 		(streamingAssistant.text.trim().length > 0 ||
-			streamingAssistant.pendingToolCalls.length > 0);
+			streamingAssistant.pendingToolCalls.some(
+				label => !isTaskToolName(label)
+			));
 
 	const { model: modelLabel, effort: effortLabel } =
 		useTranscriptHeaderInfo();
@@ -3976,17 +4021,22 @@ export default function QueryApp({
 	const highlightInputChrome =
 		isTerminalFocused && loading && !activeToolUseConfirm;
 	const thinkingStatusText = 'Efrex 正在思考';
+	const currentTask = tasksV2?.find(task => task.status === 'in_progress');
+	const defaultStatusText =
+		currentTask?.activeForm ??
+		currentTask?.subject ??
+		(streamingAssistant.text.trim().length > 0
+			? 'Efrex 正在生成回复...'
+			: streamingAssistant.streamMode === 'thinking'
+				? thinkingStatusText
+				: 'Efrex 正在思考...');
 	const statusText =
 		showSpinner && !hasInlineLoadingPlaceholder
 			? apiRetryUiState.active
 				? apiRetryUiState.statusText
 				: compactUiState.active
 					? compactUiState.statusText
-					: streamingAssistant.text.trim().length > 0
-						? 'Efrex 正在生成回复...'
-						: streamingAssistant.streamMode === 'thinking'
-							? thinkingStatusText
-							: 'Efrex 正在思考...'
+						: defaultStatusText
 			: null;
 	const statusMode = showSpinner
 		? apiRetryUiState.active
@@ -4100,6 +4150,16 @@ export default function QueryApp({
 	) : null;
 	const bottomContent = (
 		<Box flexDirection="column" width="100%">
+			{showSpinner &&
+			!activeToolUseConfirm &&
+			appState.expandedView === 'tasks' &&
+			tasksV2 &&
+			tasksV2.length > 0 ? (
+				<Box paddingLeft={2} flexDirection="column">
+					<TaskListV2 tasks={tasksV2} />
+				</Box>
+			) : null}
+
 			{showSpinner && !activeToolUseConfirm && statusText ? (
 				<StatusAnimationRow
 					statusText={statusText}
@@ -4177,11 +4237,6 @@ export default function QueryApp({
 						<Box width={terminalColumns - 2}>
 							<Text color={inputRuleColor}>{inputRule}</Text>
 						</Box>
-						{inputMode === 'bash' ? (
-							<Text color={bashInputAccentColor}>
-								! for bash mode
-							</Text>
-						) : null}
 						{showCommandSelector ? (
 							<Box
 								paddingX={1}
@@ -4290,6 +4345,29 @@ export default function QueryApp({
 										mcpClients={mcp.clients}
 									/>
 								</Box>
+								{/*
+								 * Main-screen Ink output lives in terminal scrollback.  Keep this
+								 * optional footer row mounted even when its text is absent: removing
+								 * it after the task list auto-cleans shifts the prompt upward and
+								 * VS Code can retain the old prompt rows after a background resize.
+								 */}
+								<Box paddingLeft={2} height={1}>
+									{inputMode === 'bash' ? (
+										<Text color={bashInputAccentColor}>
+											! for bash mode
+										</Text>
+									) : tasksV2 && tasksV2.length > 0 ? (
+										<Text color="ansi:blackBright">
+											Ctrl+T to{' '}
+											{appState.expandedView === 'tasks'
+												? 'hide'
+												: 'show'}{' '}
+											tasks
+										</Text>
+									) : (
+										<Text>{' '}</Text>
+									)}
+								</Box>
 							</>
 						)}
 					</>
@@ -4307,13 +4385,18 @@ export default function QueryApp({
 	);
 
 	const scrollableContent = (
-		<MainScrollback
-			welcomeHeader={welcomeHeader}
-			messages={viewportMessages}
-			width={messageWidth}
-			alertMessage={alertMessage}
-			toolJSX={toolJSX}
-		/>
+		<Box flexDirection="column" width="100%">
+			<MainScrollback
+				welcomeHeader={welcomeHeader}
+				messages={viewportMessages}
+				width={messageWidth}
+				alertMessage={alertMessage}
+				toolJSX={toolJSX}
+			/>
+			{!showSpinner && appState.expandedView === 'tasks' && tasksV2 && tasksV2.length > 0 ? (
+				<TaskListV2 tasks={tasksV2} isStandalone />
+			) : null}
+		</Box>
 	);
 
 	const transcriptStats = useMemo(

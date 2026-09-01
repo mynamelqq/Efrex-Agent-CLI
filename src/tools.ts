@@ -8,6 +8,11 @@ import { BashTool } from './tools/BashTool/BashTool'
 import { FileWriteTool } from './tools/FileWriteTool/FileWriteTool'
 import { FileEditTool } from './tools/FileEditTool/FileEditTool'
 import { isEnvTruthy } from './utils/envUtils'
+import { TaskCreateTool } from 'src/tools/TaskCreateTool/TaskCreateTool.js'
+import { TaskGetTool } from 'src/tools/TaskGetTool/TaskGetTool.js'
+import { isTodoV2Enabled } from './utils/tasks.js'
+import { TaskUpdateTool } from 'src/tools/TaskUpdateTool/TaskUpdateTool.js'
+import { TaskListTool } from 'src/tools/TaskListTool/TaskListTool.js'
 import { AskUserQuestionTool } from './tools/AskUserQuestionTool/AskUserQuestionTool'
 import { uniqBy } from 'lodash'
 export function getAllBaseTools():Tools{
@@ -18,6 +23,10 @@ export function getAllBaseTools():Tools{
         // FileEditTool,
         FileReadTool,
       AskUserQuestionTool,
+      ...(isTodoV2Enabled()
+      ? [TaskCreateTool, TaskGetTool, TaskUpdateTool, TaskListTool]
+      : []),
+      
         // FileWriteTool
     ]//GlobTool,GrepTool,FileReadTool,FileEditTool,BashTool,,WebSearchTool,FileWriteTool
 }

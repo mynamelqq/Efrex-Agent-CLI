@@ -1,7 +1,7 @@
 ﻿import type { ToolUseContext } from './Tool.js'
 import type { Terminal } from 'src/query/transitions.js'
 import { normalizeMessagesForAPI, prependUserContext,appendSystemContext} from './utils/api.js'
-import { autoCompactIfNeeded } from './services/compact/autoCompact.js'
+import { autoCompactIfNeeded, estimateMaxTurnGrowth, getEffectiveContextWindowSize } from './services/compact/autoCompact.js'
 import { StreamingToolExecutor } from './services/tools/StreamingToolExecutor.js'
 import { AutoCompactTrackingState } from './services/compact/autoCompact.js'
 import { runTools } from './services/tools/toolOrchestration.js'
@@ -143,6 +143,7 @@ async function* queryLoop(
     querySource,
     maxTurns,
   } = params
+  
   const queryModelWithStreamingImpl =
     params.queryModelWithStreamingImpl ?? queryModelWithStreaming
   const config = buildQueryConfig()
@@ -157,6 +158,7 @@ async function* queryLoop(
   }
 
   while (true) {
+
     const {
         messages,
         autoCompactTracking,
@@ -255,7 +257,7 @@ async function* queryLoop(
       messages: messagesForQuery,
     }
     const mediaRecoveryEnabled =reactiveCompact?.isReactiveCompactEnabled() ?? false//媒体恢复
-     if (//没有进行自动压缩兜底，检查输入内容（消息）是否超出了模型的令牌（token）限制，如果超出则返回错误。
+     if (//没有进行自动压缩兜底，检查输入内容（消息）是否超出了模型的CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE令牌（token）限制，如果超出则返回错误。
       !compactionResult &&
       querySource !== 'compact' &&
       querySource !== 'session_memory' &&
@@ -295,41 +297,41 @@ async function* queryLoop(
       : null
     
    
-// // 预测自动压缩：评估本次增长是否会超出上下文窗口范围。直接使用有效上下文窗口（不使用自动压缩缓冲区）来进行判断，
-// // 以避免因调用已减去了缓冲区大小的 getAutoCompactThreshold 方法而导致重复预留资源。
-//     if (!autoCompactOutcome.compactionResult && isAutoCompactEnabled()) {
-//       const model = toolUseContext.options.mainLoopModel
-//       const currentTokens =tokenCountWithEstimation(messagesForQuery)
-//       const estimatedGrowth = estimateMaxTurnGrowth(model)
-//       const predictiveThreshold =getEffectiveContextWindowSize(model) - estimatedGrowth
-//       if (currentTokens > predictiveThreshold) {
-//         const predictiveResult = await deps.autocompact(//API 调用前，预估本轮增长后是否会超过 `effectiveContextWindow`
-//           messagesForQuery,
-//           toolUseContext,
-//           {
-//             systemPrompt,
-//             userContext,
-//             systemContext,
-//             toolUseContext,
-//             forkContextMessages: messagesForQuery,
-//           },
-//           querySource,
-//           tracking,
-//         )
-//         if (predictiveResult.compactionResult) {
-//           messagesForQuery = buildPostCompactMessages(
-//             predictiveResult.compactionResult,
-//           )
-//           tracking = tracking
-//             ? {
-//                 ...tracking,
-//                 compacted: true,
-//                 consecutiveFailures: predictiveResult.consecutiveFailures ?? 0,
-//               }
-//             : tracking
-//         }
-//       }
-//     }
+// 预测自动压缩：评估本次增长是否会超出上下文窗口范围。直接使用有效上下文窗口（不使用自动压缩缓冲区）来进行判断，
+// 以避免因调用已减去了缓冲区大小的 getAutoCompactThreshold 方法而导致重复预留资源。
+    if (!compactionResult && isAutoCompactEnabled()) {
+      const model = toolUseContext.options.mainLoopModel
+      const currentTokens =tokenCountWithEstimation(messagesForQuery)
+      const estimatedGrowth = estimateMaxTurnGrowth(model)
+      const predictiveThreshold =getEffectiveContextWindowSize(model) - estimatedGrowth
+      if (currentTokens > predictiveThreshold) {
+        const predictiveResult = await autoCompactIfNeeded(//API 调用前，预估本轮增长后是否会超过 `effectiveContextWindow`
+          messagesForQuery,
+          toolUseContext,
+          {
+            systemPrompt,
+            userContext,
+            systemContext,
+            toolUseContext,
+            forkContextMessages: messagesForQuery,
+          },
+          querySource,
+          tracking,
+        )
+        if (predictiveResult.compactionResult) {
+          messagesForQuery = buildPostCompactMessages(
+            predictiveResult.compactionResult,
+          )
+          tracking = tracking
+            ? {
+                ...tracking,
+                compacted: true,
+                consecutiveFailures: predictiveResult.consecutiveFailures ?? 0,
+              }
+            : tracking
+        }
+      }
+    }
     try {
       const appState = toolUseContext.getAppState()
 

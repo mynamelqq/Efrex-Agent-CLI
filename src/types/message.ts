@@ -13,6 +13,7 @@ export type CollapsedReadSearchGroup = {
   searchCount: number
   readCount: number
   listCount: number
+  taskToolCount?: number
   replCount: number
   memorySearchCount: number
   memoryReadCount: number

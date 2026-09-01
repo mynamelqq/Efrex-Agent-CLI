@@ -79,18 +79,6 @@ function WelcomeHeader({
 					bold
 				/>
 				<WelcomeRow
-					left="AI Coding Assistant"
-					right="Ask anything, edit code, run commands."
-					leftWidth={leftWidth}
-					rightWidth={rightWidth}
-				/>
-				<WelcomeRow
-					left="Power your ideas with code."
-					right="Let efrex code handle the rest."
-					leftWidth={leftWidth}
-					rightWidth={rightWidth}
-				/>
-				<WelcomeRow
 					left="╭────────╮"
 					right="✦  Tips"
 					leftWidth={leftWidth}
