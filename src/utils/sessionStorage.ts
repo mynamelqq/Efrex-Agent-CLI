@@ -5,7 +5,7 @@ import { basename } from 'path'
 import { logForDebugging } from './debug.js'
 import { buildConversationChain } from './conservationRecovery.js'
 import { validateUuid,readHeadAndTail,extractJsonStringField } from './sessionStoragePortable'
-import { FileHistorySnapshotMessage, Entry } from 'src/types/logs.js'
+import { FileHistorySnapshotMessage, Entry, ContentReplacementEntry } from 'src/types/logs.js'
 import { SerializedMessage } from 'src/types/logs.js'
 import type { FileHistorySnapshot } from './fileHistory.js'
 import { readdir } from 'fs/promises'
@@ -43,7 +43,8 @@ import { parseJSONL } from './json.js'
 
 import { getOriginalCwd, getSessionId } from '../bootstrap/state.js'
 import { getEfrexConfigHomeDir } from './envUtils.js'
-import { SessionId } from 'src/types/ids.js'
+import { AgentId, SessionId } from 'src/types/ids.js'
+import { getWorktreePaths } from './getWorktreePaths.js'
 type Transcript = (
   | UserMessage
   | AssistantMessage
@@ -70,7 +71,7 @@ export function isTranscriptMessage(entry: Entry): entry is TranscriptMessage {
   return (
     entry.type === 'user' ||
     entry.type === 'assistant' ||
-    // entry.type === 'attachment' ||
+    entry.type === 'attachment' ||
     entry.type === 'system'
   )
 }
@@ -300,7 +301,20 @@ class Project {
       this.flushResolvers.push(resolve)
     })
   }
-
+  async insertContentReplacement(
+    replacements: ContentReplacementRecord[],
+    agentId?: AgentId,
+  ) {
+    return this.trackWrite(async () => {//追踪写记录
+      const entry: ContentReplacementEntry = {
+        type: 'content-replacement',
+        sessionId: getSessionId() as UUID,
+        agentId,
+        replacements,
+      }
+      await this.appendEntry(entry)
+    })
+  }
   async insertFileHistorySnapshot(
     messageId: UUID,
     snapshot: FileHistorySnapshot,
@@ -747,15 +761,15 @@ export async function loadTranscriptFile(
       } else if (entry.type === 'attribution-snapshot') {
         attributionSnapshots.set(entry.messageId, entry)
       }
-      //  else if (entry.type === 'content-replacement') {
-      //   // Subagent decisions key by agentId (sidechain resume); main-thread
-      //   // decisions key by sessionId (/resume).
-      //    {
-      //     const existing = contentReplacements.get(entry.sessionId) ?? []
-      //     contentReplacements.set(entry.sessionId, existing)
-      //     existing.push(...entry.replacements)
-      //   }
-      // } 
+       else if (entry.type === 'content-replacement') {
+        // Subagent decisions key by agentId (sidechain resume); main-thread
+        // decisions key by sessionId (/resume).
+         {
+          const existing = contentReplacements.get(entry.sessionId) ?? []//是否已经存在
+          contentReplacements.set(entry.sessionId, existing)//有的话直接设置到当前
+          existing.push(...entry.replacements)//追加到当前
+        }
+      } 
       else if (entry.type === 'marble-origami-commit') {
         contextCollapseCommits.push(entry)
       } else if (entry.type === 'marble-origami-snapshot') {
@@ -1431,6 +1445,18 @@ function walkChainBeforeParse(buf: Buffer): Buffer {
   }
   return Buffer.concat(parts)
 }
+export async function recordContentReplacement(
+  replacements: ContentReplacementRecord[],
+  agentId?: AgentId,
+) {
+  await getProject().insertContentReplacement(replacements, agentId)
+}
+
+/** 等待已提交的会话日志写入完成，供分支快照和会话切换使用。 */
+export async function flushSessionStorage(): Promise<void> {
+  await getProject().flush()
+}
+
 /**
  * Disambiguate multiple `"uuid":"<36>","timestamp":"` matches in one line by
  * finding the one at JSON nesting depth 1. String-aware brace counter:
@@ -1917,6 +1943,27 @@ export async function loadFullLog(log: LogOption): Promise<LogOption> {
     // If loading fails, return the original log
     return log
   }
+}
+/* eslint-enable custom-rules/no-sync-fs */
+
+export async function saveCustomTitle(
+  sessionId: UUID,
+  customTitle: string,
+  fullPath?: string,
+  source: 'user' | 'auto' = 'user',
+) {
+  // 如果未提供 fullPath，则回退到计算路径
+  const resolvedPath = fullPath ?? getTranscriptPathForSession(sessionId)
+  appendEntryToFile(resolvedPath, {
+    type: 'custom-title',
+    customTitle,
+    sessionId,
+  })
+  // Cache for current session only (for immediate visibility)
+  if (sessionId === getSessionId()) {
+    getProject().currentSessionTitle = customTitle
+  }
+
 }
 
 /**
@@ -2621,7 +2668,55 @@ export async function loadAllProjectsMessageLogsProgressive(
   return { logs, allStatLogs: sorted, nextIndex }
 }
 
+/**
+ * Searches for sessions by custom title match.
+ * Returns matches sorted by recency (newest first).
+ * Uses case-insensitive matching for better UX.
+ * Deduplicates by sessionId (keeps most recent per session).
+ * Searches across same-repo worktrees by default.
+ */
+export async function searchSessionsByCustomTitle(
+  query: string,
+  options?: { limit?: number; exact?: boolean },
+): Promise<LogOption[]> {
+  const { limit, exact } = options || {}
+  // Use worktree-aware loading to search across same-repo sessions
+  const worktreePaths = await getWorktreePaths(getOriginalCwd())
+  const allStatLogs = await getStatOnlyLogsForWorktrees(worktreePaths)
+  // Enrich all logs to access customTitle metadata
+  const { logs } = await enrichLogs(allStatLogs, 0, allStatLogs.length)
+  const normalizedQuery = query.toLowerCase().trim()
 
+  const matchingLogs = logs.filter(log => {
+    const title = log.customTitle?.toLowerCase().trim()
+    if (!title) return false
+    return exact ? title === normalizedQuery : title.includes(normalizedQuery)
+  })
+
+  // Deduplicate by sessionId - multiple logs can have the same sessionId
+  // if they're different branches of the same conversation. Keep most recent.
+  const sessionIdToLog = new Map<UUID, LogOption>()
+  for (const log of matchingLogs) {
+    const sessionId = getSessionIdFromLog(log)
+    if (sessionId) {
+      const existing = sessionIdToLog.get(sessionId)
+      if (!existing || log.modified > existing.modified) {
+        sessionIdToLog.set(sessionId, log)
+      }
+    }
+  }
+  const deduplicated = Array.from(sessionIdToLog.values())
+
+  // Sort by recency
+  deduplicated.sort((a, b) => b.modified.getTime() - a.modified.getTime())
+
+  // Apply limit if specified
+  if (limit) {
+    return deduplicated.slice(0, limit)
+  }
+
+  return deduplicated
+}
 
 /**
  * Gets logs by loading all session files fully, bypassing the session index.

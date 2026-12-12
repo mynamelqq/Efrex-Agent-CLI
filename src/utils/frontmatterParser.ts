@@ -1,4 +1,5 @@
 
+import { logForDebugging } from './debug'
 import { parseYaml } from './yaml'
 
 // Markdown文件前置元数据(Frontmatter)解析器
@@ -215,7 +216,7 @@ export function parseFrontmatter(
   markdown: string,
   sourcePath?: string,
 ): ParsedMarkdown {
-  const match = markdown.match(FRONTMATTER_REGEX)
+  const match = markdown.match(FRONTMATTER_REGEX)//匹配front matter部分 /^---\s*\n([\s\S]*?)---\s*\n?/
 
   if (!match) {
     // No frontmatter found
@@ -226,7 +227,7 @@ export function parseFrontmatter(
   }
 
   const frontmatterText = match[1] || ''
-  const content = markdown.slice(match[0].length)
+  const content = markdown.slice(match[0].length)//正文部分需要文档切掉前言部分
 
   let frontmatter: FrontmatterData = {}
   try {
@@ -252,4 +253,82 @@ export function parseFrontmatter(
     frontmatter,
     content,
   }
+}
+/**
+ * Validate and coerce a description value from frontmatter.
+ *
+ * Strings are returned as-is (trimmed). Primitive values (numbers, booleans)
+ * are coerced to strings via String(). Non-scalar values (arrays, objects)
+ * are invalid and are logged then omitted. Null, undefined, and
+ * empty/whitespace-only strings return null so callers can fall back to
+ * a default.
+ *
+ * @param value - The raw frontmatter description value
+ * @param componentName - The skill/command/agent/style name for log messages
+ * @param pluginName - The plugin name, if this came from a plugin
+ */
+export function coerceDescriptionToString(//强迫转成字符串
+  value: unknown,
+  componentName?: string,
+  pluginName?: string,
+): string | null {
+  if (value == null) {
+    return null
+  }
+  if (typeof value === 'string') {
+    return value.trim() || null
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value)
+  }
+  // Non-scalar descriptions (arrays, objects) are invalid — log and omit
+  const source = pluginName
+    ? `${pluginName}:${componentName}`
+    : (componentName ?? 'unknown')
+  logForDebugging(`Description invalid for ${source} - omitting`, {
+    level: 'warn',
+  })
+  return null
+}
+
+/**
+ * Parse a boolean frontmatter value.
+ * Only returns true for literal true or "true" string.
+ */
+export function parseBooleanFrontmatter(value: unknown): boolean {
+  return value === true || value === 'true'
+}
+/**
+ * Shell values accepted in `shell:` frontmatter for .md `!`-block execution.
+ */
+export type FrontmatterShell = 'bash' | 'powershell'
+const FRONTMATTER_SHELLS: readonly FrontmatterShell[] = ['bash', 'powershell']
+
+/**
+ * Parse and validate the `shell:` frontmatter field.
+ *
+ * Returns undefined for absent/null/empty (caller defaults to bash).
+ * Logs a warning and returns undefined for unrecognized values — we fall
+ * back to bash rather than failing the skill load, matching how `effort`
+ * and other fields degrade.
+ */
+export function parseShellFrontmatter(
+  value: unknown,
+  source: string,
+): FrontmatterShell | undefined {
+  if (value == null) {
+    return undefined
+  }
+  const normalized = String(value).trim().toLowerCase()
+  if (normalized === '') {
+    return undefined
+  }
+  if ((FRONTMATTER_SHELLS as readonly string[]).includes(normalized)) {
+    return normalized as FrontmatterShell
+  }
+  logForDebugging(
+    `Frontmatter 'shell: ${value}' in ${source} is not recognized. Valid values: ${FRONTMATTER_SHELLS.join(', ')}. Falling back to bash.`,
+    { level: 'warn' },
+  )
+  return undefined
 }

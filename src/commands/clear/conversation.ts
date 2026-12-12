@@ -21,10 +21,12 @@ import type { FileStateCache } from '../../utils/fileStateCache.js'
 import { logError } from '../../utils/log.js'
 import {
   clearSessionMetadata,
+  flushSessionStorage,
   resetSessionFilePointer,
 } from '../../utils/sessionStorage.js'
 import { clearSessionCaches } from './cache'
 import instances from '../../ink/instances.js'
+import type { ContentReplacementState } from '../../utils/toolResultStorage.js'
 
 export async function clearConversation({
   setMessages,
@@ -36,6 +38,7 @@ export async function clearConversation({
   setConversationId,
   setCompletedTurnFooters,
   resetMainScroll,
+  contentReplacementState,
 }: {
   setMessages: (updater: (prev: Message[]) => Message[]) => void
   readFileState: FileStateCache
@@ -46,6 +49,7 @@ export async function clearConversation({
   setConversationId?: (id: UUID) => void
   setCompletedTurnFooters?: (footers: { afterMessageCount: number; text: string }[]) => void
   resetMainScroll?: () => void
+  contentReplacementState?: ContentReplacementState
 }): Promise<void> {
 
   // Signal to inference that this conversation's cache can be evicted.
@@ -59,6 +63,9 @@ export async function clearConversation({
   // LocalMainSessionTask.ts startBackgroundSession.
   const preservedAgentIds = new Set<string>()
 
+  await flushSessionStorage()
+  contentReplacementState?.seenIds.clear()
+  contentReplacementState?.replacements.clear()
   setMessages(() => [])
   setCompletedTurnFooters?.([])
   resetMainScroll?.()

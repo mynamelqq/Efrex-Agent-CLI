@@ -6,7 +6,7 @@
 
 项目的重点是 **Agent Runtime 与终端交互的工程实现**。模型可以在生成响应的过程中发起工具调用；工具结果、取消信号和上下文变更需要可靠地回到后续模型轮次；长会话还要保持可恢复、可阅读。仓库包含 CLI 主程序、定制的 Ink 渲染实现，以及通过 MCP 连接 CLI 的 VS Code 扩展。
 
-> 项目作者：**YaQi Li (Efrewew)**。本文描述仓库当前实现；涉及性能的表述为设计目标与实现机制，未使用未经验证的基准数据。
+项目作者：**YaQi Li (Efrewew)**。
 
 ## 项目亮点
 
@@ -49,7 +49,7 @@ flowchart LR
 
 仓库中的 [`efrex-code-bridge`](efrex-code-extension/efrex-code-bridge/) 是独立的 VS Code 扩展。扩展在编辑器进程启动绑定于本机的 MCP over SSE 服务，并将动态端口、PID、工作区目录及传输方式写入 Lockfile。CLI 根据工作区路径、进程关系与端口可用性筛选实例，并清理失效 Lockfile；连接后，编辑器选择变化会以通知形式同步文件路径、选区范围和选中文本。
 
-这种连接方式面向一个常见问题：同一台机器上可能同时打开多个编辑器窗口。仅依赖固定端口或“最近启动的窗口”不足以确定当前终端对应的项目，因此发现流程把工作区匹配作为连接判断的一部分。IDE 连接进入动态 MCP 配置后，CLI 可以获取编辑器上下文并调用扩展暴露的能力。
+这种连接方式面向一个常见问题：同一台机器上可能同时打开多个编辑器窗口。仅依赖固定端口或“最近启动的窗口”不足以确定当前终端对应的项目，因此发现流程把工作区匹配作为连接判断的一部分。IDE 连接进入动态 MCP 配置后，CLI 可以持续接收编辑器上下文变化。
 
 **相关代码：** [`extension.ts`](efrex-code-extension/efrex-code-bridge/src/extension.ts)、[`src/utils/ide.ts`](src/utils/ide.ts)、[`useIDEIntegration.tsx`](src/hooks/useIDEIntegration.tsx)、[`useIdeSelection.ts`](src/hooks/useIdeSelection.ts)。
 
@@ -79,7 +79,7 @@ Agent 在长任务中容易积累大段命令输出、文件内容和历史消�
 
 ## 功能范围
 
-- **模型接入：** 主查询路径提供 Anthropic 与 OpenAI 协议分支；OpenAI 分支可通过自定义 Base URL 连接兼容接口。仓库内另有 Gemini 等协议的转换与流式适配模块，但不将其描述为主流程已完整接入的提供商。
+- **模型接入：** 主查询路径提供 Anthropic 与 OpenAI 协议分支；OpenAI 分支可通过自定义 Base URL 连接兼容接口。仓库内另有 Gemini 协议的转换与流式适配模块。
 - **内置工具：** 文件读取、编辑与写入，命令执行，搜索等工具位于 [`src/tools/`](src/tools/)；工具输入由 schema 校验，并接入统一权限与结果流程。
 - **MCP 扩展：** 可加载用户、项目和本地范围的 MCP 配置，管理连接和工具；IDE Bridge 使用动态 MCP 配置接入。
 - **交互命令：** 提供 `/model`、`/resume`、`/compact`、`/mcp`、`/status`、`/clear` 等命令，具体可用项以运行时配置为准。

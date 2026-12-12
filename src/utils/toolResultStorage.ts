@@ -46,6 +46,9 @@ export type ContentReplacementState = {//来“记住哪些工具结果内容被
   seenIds: Set<string>
   replacements: Map<string, string>
 }
+export function createContentReplacementState(): ContentReplacementState {//工厂模式
+  return { seenIds: new Set(), replacements: new Map() }
+}
 // Result of persisting a tool result to disk
 export type PersistedToolResult = {
   filepath: string
@@ -82,25 +85,26 @@ type CandidatePartition = {
   frozen: ToolResultCandidate[]
   fresh: ToolResultCandidate[]
 }
-export type ToolResultReplacementRecord = Extract<
-  ContentReplacementRecord,
-  { kind: 'tool-result' }
->
 /**
- * 一个内容替换决策的可序列化记录。写给
- * 转录作为 ContentReplacementEntry，以便决策在简历中保留。
- * 通过“种类”进行区分，因此未来的替换机制（用户文本，
- * 卸载的图像）可以共享相同的转录条目类型。
- *
- * `replacement` 是模型看到的确切字符串 -存储而不是
- * 派生于简历，因此代码更改为预览模板、尺寸格式、
- * 或者路径布局无法默默地破坏提示缓存。
- */
+   * 记录一次内容替换，保存到会话日志中，供恢复会话时使用。
+   *
+   * kind 表示替换的内容类型。目前只支持工具结果，
+   * 未来也可以扩展到用户文本、移出上下文的图片等类型。
+   *
+   * replacement 保存当时实际发送给模型的完整替换文本。
+   * 恢复会话时直接复用它，不重新生成，避免预览模板、
+   * 大小显示格式或文件路径的变化改变历史内容，影响提示缓存命中。
+   */
 export type ContentReplacementRecord = {
   kind: 'tool-result'
   toolUseId: string
   replacement: string
 }
+ /** 从内容替换记录中，提取工具结果类型的记录。 */
+export type ToolResultReplacementRecord = Extract<
+  ContentReplacementRecord,
+  { kind: 'tool-result' }
+>
 // XML tag used to wrap persisted output messages
 export const PERSISTED_OUTPUT_TAG = '<persisted-output>'
 export const PERSISTED_OUTPUT_CLOSING_TAG = '</persisted-output>'
@@ -112,7 +116,7 @@ export async function applyToolResultBudget(
 ): Promise<Message[]> {
   if (!state) return messages
   const result = await enforceToolResultBudget(messages, state, skipToolNames)
-  if (result.newlyReplaced.length > 0) {
+  if (result.newlyReplaced.length > 0) {//如果有刚刚替换的内容，就写入到会话日志中
     writeToTranscript?.(result.newlyReplaced)
   }
   return result.messages
@@ -407,6 +411,80 @@ function isToolUseBlock(block: unknown): block is ToolUseBlockLike {
     typeof (block as { id?: unknown }).id === 'string' &&
     typeof (block as { name?: unknown }).name === 'string'
   )
+}
+/**
+ * Provision replacement state for a new conversation thread.
+ *
+ * Encapsulates the feature-flag gate + reconstruct-vs-fresh choice:
+ *   - Flag off → undefined (query.ts skips enforcement entirely)
+ *   - No initialMessages (cold start) → fresh
+ *   - initialMessages present → reconstruct (freeze all candidate IDs so the
+ *     budget never replaces content the model already saw unreplaced). Empty
+ *     or absent records freeze everything; non-empty records additionally
+ *     populate the replacements Map for byte-identical re-apply.
+ */
+export function provisionContentReplacementState(
+  initialMessages?: Message[],
+  initialContentReplacements?: ContentReplacementRecord[],
+): ContentReplacementState | undefined {
+  if (initialMessages) {//如果有初始消息，就重建状态
+    return reconstructContentReplacementState(
+      initialMessages,
+      initialContentReplacements ?? [],
+    )
+  }
+  return createContentReplacementState()
+}
+/**
+ * Reconstruct replacement state from content-replacement records loaded from
+ * the transcript. Used on resume so the budget makes the same choices it
+ * made in the original session (prompt cache stability).
+ *
+ * Accepts the full ContentReplacementRecord[] from LogOption (may include
+ * future non-tool-result kinds); only tool-result records are applied here.
+ *
+ *   - replacements: populated directly from the stored replacement strings.
+ *     Records for IDs not in messages (e.g. after compact) are skipped —
+ *     they're inert anyway.
+ *   - seenIds: every candidate tool_use_id in the loaded messages. A result
+ *     being in the transcript means it was sent to the model, so it was seen.
+ *     This freezes unreplaced results against future replacement.
+ *   - inheritedReplacements: gap-fill for fork-subagent resume. A fork's
+ *     original run applies parent-inherited replacements via mustReapply
+ *     (never persisted — not newlyReplaced). On resume the sidechain has
+ *     the original content but no record, so records alone would classify
+ *     it as frozen. The parent's live state still has the mapping; copy
+ *     it for IDs in messages that records don't cover. No-op for non-fork
+ *     resumes (parent IDs aren't in the subagent's messages).
+ */
+export function reconstructContentReplacementState(
+  messages: Message[],
+  records: ContentReplacementRecord[],
+  inheritedReplacements?: ReadonlyMap<string, string>,
+): ContentReplacementState {
+  const state = createContentReplacementState()
+  const candidateIds = new Set(
+    collectCandidatesByMessage(messages)
+      .flat()
+      .map(c => c.toolUseId),
+  )
+
+  for (const id of candidateIds) {
+    state.seenIds.add(id)
+  }
+  for (const r of records) {
+    if (r.kind === 'tool-result' && candidateIds.has(r.toolUseId)) {
+      state.replacements.set(r.toolUseId, r.replacement)
+    }
+  }
+  if (inheritedReplacements) {
+    for (const [id, replacement] of inheritedReplacements) {
+      if (candidateIds.has(id) && !state.replacements.has(id)) {
+        state.replacements.set(id, replacement)
+      }
+    }
+  }
+  return state
 }
 /**
  * Partition candidates by their prior decision state:

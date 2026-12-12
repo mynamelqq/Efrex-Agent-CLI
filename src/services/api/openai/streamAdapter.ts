@@ -60,7 +60,11 @@ export async function* adaptOpenAIStream(
 
     const reasoningContent = (delta as { reasoning_content?: string | null })
       .reasoning_content
-    if (reasoningContent != null) {
+    // Some OpenAI-compatible endpoints interleave reasoning_content after
+    // visible text has already begun. Anthropic content blocks cannot resume
+    // an earlier text block after a thinking block, so keep the text block
+    // open and ignore those late reasoning fragments.
+    if (reasoningContent != null && !textBlockOpen) {
       if (!thinkingBlockOpen) {
         currentContentIndex++
         thinkingBlockOpen = true

@@ -136,6 +136,7 @@ import { deserializeMessages } from './utils/conservationRecovery.js';
 import { asSessionId } from './types/ids.js';
 import {
 	clearSessionMetadata,
+	flushSessionStorage,
 	resetSessionFilePointer,
 	restoreSessionMetadata
 } from './utils/sessionStorage.js';
@@ -155,6 +156,11 @@ import { useMergedTools } from './hooks/useMergedTools.js';
 import { mergeAndFilterTools } from './utils/toolPool.js';
 import { useTasksV2WithCollapseEffect } from './hooks/useTaskV2.js';
 import TaskListV2 from './components/TaskListV2.js';
+import {
+	type ContentReplacementRecord,
+	provisionContentReplacementState,
+	reconstructContentReplacementState
+} from './utils/toolResultStorage.js';
 type ViewportMessage = {
 	id: number;
 	role: 'user' | 'assistant' | 'tool' | 'meta';
@@ -1934,8 +1940,9 @@ function buildStreamingPlaceholderText(
 		);
 	}
 
-	if (streamingAssistant.text.trim().length > 0) {
-		sections.push(streamingAssistant.text);
+	const completedText = getCompletedStreamingText(streamingAssistant.text);
+	if (completedText) {
+		sections.push(completedText);
 	}
 
 	if (sections.length === 0) {
@@ -1943,6 +1950,10 @@ function buildStreamingPlaceholderText(
 	}
 
 	return sections.join('\n\n');
+}
+
+function getCompletedStreamingText(text: string): string {
+	return text.substring(0, text.lastIndexOf('\n') + 1).trimEnd();
 }
 
 function shouldAppendStreamingPlaceholder(
@@ -2379,6 +2390,8 @@ export type Props = {
 	disabled?: boolean;
 	// When true, disables all slash commands
 	disableSlashCommands?: boolean;
+	// 恢复会话时读取的替换记录，用于重建历史工具结果的预览映射。
+	initialContentReplacements?: ContentReplacementRecord[];
 	// Task list id: when set, enables tasks mode that watches a task list and auto-processes tasks.
 	taskListId?: string;
 	thinkingConfig: ThinkingConfig;
@@ -2438,6 +2451,7 @@ export default function QueryApp({
 	strictMcpConfig = false,
 	systemPrompt: customSystemPrompt,
 	appendSystemPrompt,
+	initialContentReplacements,
 	onBeforeQuery,
 	onTurnComplete,
 	disabled = false,
@@ -2489,6 +2503,11 @@ export default function QueryApp({
 		mcp.tools,
 		toolPermissionContext
 	);
+	// 当前会话的替换决策：首次恢复时重建，后续请求复用。
+	// 惰性初始化避免每次渲染都扫描历史消息。
+	const [contentReplacementStateRef] = useState(() => ({
+		current: provisionContentReplacementState(initialMessages, initialContentReplacements),
+	}));
 
 	// Local state for commands (hot-reloadable when skill files change)
 	const [localCommands, setLocalCommands] = useState(initialCommands);
@@ -2734,6 +2753,8 @@ export default function QueryApp({
 		) => {
 			const resumeStart = performance.now();
 			try {
+				// 切换日志目标之前，写完旧会话已提交的记录。
+				await flushSessionStorage();
 				// Deserialize messages to properly clean up the conversation
 				// This filters unresolved tool uses and adds a synthetic assistant message if needed
 				const messages = deserializeMessages(log.messages);
@@ -2798,23 +2819,13 @@ export default function QueryApp({
 				// 	setCostStateForRestore(targetSessionCosts);
 				// }
 
-				// Reconstruct replacement state for the resumed session. Runs after
-				// setSessionId so any NEW replacements post-resume write to the
-				// resumed session's tool-results dir. Gated on ref.current: the
-				// initial mount already read the feature flag, so we don't re-read
-				// it here (mid-session flag flips stay unobservable in both
-				// directions).
-				//
-				// Skipped for in-session /branch: the existing ref is already correct
-				// (branch preserves tool_use_ids), so there's no need to reconstruct.
-				// createFork() does write content-replacement entries to the forked
-				// JSONL with the fork's sessionId, so `claude -r {forkId}` also works.
-				// if (contentReplacementStateRef.current && entrypoint !== 'fork') {
-				// contentReplacementStateRef.current = reconstructContentReplacementState(
-				// 	messages,
-				// 	log.contentReplacements ?? [],
-				// );
-				// }
+				// 普通恢复使用目标会话的决策；分支保留工具调用 ID，沿用当前映射。
+				if (entrypoint !== 'fork') {
+					contentReplacementStateRef.current = reconstructContentReplacementState(
+						messages,
+						log.contentReplacements ?? []
+					);
+				}
 
 				// Reset messages to the provided initial messages
 				// Use a callback to ensure we're not dependent on stale state
@@ -3254,6 +3265,7 @@ export default function QueryApp({
 			};
 			return {
 				abortController,
+				contentReplacementState: contentReplacementStateRef.current,
 				options: {
 					commands,
 					tools: computeTools(),
@@ -3467,20 +3479,21 @@ export default function QueryApp({
 				if (queryGuard.end(thisGeneration)) {
 					const durationMs = Date.now() - startedAt;
 					setLastQueryCompletionTime(Date.now());
-					setCompletedTurnFooters(oldFooters => [
-						...oldFooters,
-						{
-							afterMessageCount: messagesRef.current.length,
-							text: buildTurnDurationLine(
-								durationMs,
-								Math.max(
-									8,
-									(columns || process.stdout.columns || 80) -
-										4
+					if (durationMs > 30000 && !abortController.signal.aborted) {
+						setCompletedTurnFooters(oldFooters => [
+							...oldFooters,
+							{
+								afterMessageCount: messagesRef.current.length,
+								text: buildTurnDurationLine(
+									durationMs,
+									Math.max(
+										8,
+										(columns || process.stdout.columns || 80) - 4
+									)
 								)
-							)
-						}
-					]);
+							}
+						]);
+					}
 					setStreamingAssistant({
 						active: false,
 						streamMode: 'requesting',
@@ -3933,7 +3946,7 @@ export default function QueryApp({
 	const [remountKey, setRemountKey] = useState(0);
 	const streamingPlaceholder = useMemo(() => {
 		if (loading && streamingAssistant.placeholderId !== null) {
-			if (streamingAssistant.text.trim().length > 0) {
+			if (getCompletedStreamingText(streamingAssistant.text)) {
 				return {
 					id: streamingAssistant.placeholderId,
 					role: 'assistant' as const,
@@ -3986,7 +3999,7 @@ export default function QueryApp({
 	const hasInlineLoadingPlaceholder =
 		loading &&
 		streamingAssistant.placeholderId !== null &&
-		(streamingAssistant.text.trim().length > 0 ||
+		(getCompletedStreamingText(streamingAssistant.text).length > 0 ||
 			streamingAssistant.pendingToolCalls.some(
 				label => !isTaskToolName(label)
 			));
@@ -4158,21 +4171,6 @@ export default function QueryApp({
 				<Box paddingLeft={2} flexDirection="column">
 					<TaskListV2 tasks={tasksV2} />
 				</Box>
-			) : null}
-
-			{showSpinner && !activeToolUseConfirm && statusText ? (
-				<StatusAnimationRow
-					statusText={statusText}
-					statusMode={statusMode}
-					statusKind={statusKind}
-					startedAtMs={loadingStartTimeRef.current}
-					isThinking={streamingAssistant.streamMode === 'thinking'}
-					thinkingEffort={String(
-						appState.effortValue ?? getEffortLevel()
-					)}
-					toolCount={streamingAssistant.pendingToolCalls.length}
-					retryAtMs={apiRetryUiState.retryAtMs}
-				/>
 			) : null}
 
 			{toolJSX?.isLocalJSXCommand && toolJSX.isImmediate ? (
@@ -4393,6 +4391,18 @@ export default function QueryApp({
 				alertMessage={alertMessage}
 				toolJSX={toolJSX}
 			/>
+			{showSpinner && !activeToolUseConfirm && statusText ? (
+				<StatusAnimationRow
+					statusText={statusText}
+					statusMode={statusMode}
+					statusKind={statusKind}
+					startedAtMs={loadingStartTimeRef.current}
+					isThinking={streamingAssistant.streamMode === 'thinking'}
+					thinkingEffort={String(appState.effortValue ?? getEffortLevel())}
+					toolCount={streamingAssistant.pendingToolCalls.length}
+					retryAtMs={apiRetryUiState.retryAtMs}
+				/>
+			) : null}
 			{!showSpinner && appState.expandedView === 'tasks' && tasksV2 && tasksV2.length > 0 ? (
 				<TaskListV2 tasks={tasksV2} isStandalone />
 			) : null}

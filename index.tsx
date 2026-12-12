@@ -113,9 +113,10 @@ function StartupGate({
 	const { setup } = await import('./src/setup.js');
 	await setup(preSetupCwd);
 
-	const commands = await getCommands();
+	const commands = await getCommands(preSetupCwd);
 	let initialState: AppState =getDefaultAppState();
 	let initialMessages: LauncherProps['initialMessages'] = undefined;
+	let initialContentReplacements: LauncherProps['initialContentReplacements'] = undefined;
 
 	const currentCwd = preSetupCwd;
 	const resumeContext = {
@@ -158,6 +159,7 @@ function StartupGate({
 			);
 			initialState = loaded.initialState;
 			initialMessages = loaded.messages;
+			initialContentReplacements = loaded.contentReplacements;
 		} catch {
 			process.exit(1);
 		}
@@ -185,6 +187,7 @@ function StartupGate({
 	const launcherProps: React.ComponentProps<typeof Launcher> = {
 		initialState,
 		initialMessages,
+		initialContentReplacements,
 		debug: false,
 		thinkingConfig: { type: 'adaptive' },
 		initialTools: [],

@@ -61,6 +61,20 @@ export type FileHistorySnapshotMessage = {
   snapshot: FileHistorySnapshot
   isSnapshotUpdate: boolean
 }
+/**
+ * Records content blocks whose in-context representation was replaced with a
+ * smaller stub (the full content was persisted elsewhere). Replayed on resume
+ * for prompt cache stability. Written once per enforcement pass that replaces
+ * at least one block. When agentId is set, the record belongs to a subagent
+ * sidechain (AgentTool resume reads these); when absent, it's main-thread
+ * (/resume reads these).
+ */
+export type ContentReplacementEntry = {
+  type: 'content-replacement'
+  sessionId: UUID
+  agentId?: AgentId
+  replacements: ContentReplacementRecord[]
+}
 
 export type Entry =
   | TranscriptMessage
@@ -80,7 +94,7 @@ export type Entry =
   // | SpeculationAcceptMessage
   // | ModeEntry
   // | WorktreeStateEntry
-  // | ContentReplacementEntry
+  | ContentReplacementEntry
   | ContextCollapseCommitEntry
   | ContextCollapseSnapshotEntry
 /**

@@ -1,0 +1,1 @@
+{"name":"chatui-interview-prep","private":true,"type":"module","scripts":{"dev":"bun --hot server.ts","build":"bun build ./app.js --target browser --outdir dist --minify && bun ./copy.ts","start":"bun server.ts","check:content":"bun ./validate-content.ts","check:ui":"bun ./smoke-ui.js"}}

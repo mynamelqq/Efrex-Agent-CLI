@@ -30,6 +30,7 @@ import {
 	ToolPermissionRulesBySource
 } from './types/permissions';
 import { PermissionDecision, PermissionResult } from './types/permissions';
+import { AgentId } from './types/ids';
 export type ToolInputJSONSchema = {
   [x: string]: unknown
   type: 'object'
@@ -129,7 +130,7 @@ export type ToolUseContext = {
 	readFileState: FileStateCache;
 	// addNotification?: (notif: Notification) => void
 	abortController: AbortController;
-
+ 	agentId?: AgentId // Only set for subagents; use getSessionId() for session ID. Hooks use this to distinguish subagent calls.
 	/** Custom system prompt that replaces the default system prompt */
 	contentReplacementState?: ContentReplacementState;
 	userModified?: boolean;

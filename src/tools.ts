@@ -17,12 +17,12 @@ import { AskUserQuestionTool } from './tools/AskUserQuestionTool/AskUserQuestion
 import { uniqBy } from 'lodash'
 export function getAllBaseTools():Tools{
     return [
-        // BashTool,
-        PowerShellTool,
-        // GlobTool,GrepTool,
-        // FileEditTool,
-        FileReadTool,
-      AskUserQuestionTool,
+        BashTool,
+        // PowerShellTool,
+        GlobTool,GrepTool,
+        FileEditTool,
+        // FileReadTool,
+      // AskUserQuestionTool,
       ...(isTodoV2Enabled()
       ? [TaskCreateTool, TaskGetTool, TaskUpdateTool, TaskListTool]
       : []),
