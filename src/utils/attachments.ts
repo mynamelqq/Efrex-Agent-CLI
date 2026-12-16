@@ -6,9 +6,14 @@ import { ToolUseContext } from "src/Tool"
 import { QueuedCommand } from "src/types/textInputTypes"
 import { createAttachmentMessage } from "./messages"
 import { logError } from "./log"
-import { truncate } from "lodash"
+import { truncate, uniqBy } from "lodash"
 import { dirname, parse, relative, resolve } from 'path'
-import { logAntError } from "./debug"
+import { logAntError, logForDebugging } from "./debug"
+import { getProjectRoot } from "src/bootstrap/state.js"
+import { getSkillToolCommands } from "src/commands.js"
+import { SKILL_TOOL_NAME } from "src/tools/SkillTool/constants.js"
+import { formatCommandsWithinBudget } from "src/tools/SkillTool/prompt.js"
+import { toolMatchesName } from "src/Tool.js"
 import { createAbortController } from "./abortController"
 import { MCPServerConnection } from "packages/mcp-client/src"
 import { isSupportedTerminal, toIDEDisplayName } from "./ide"
@@ -44,11 +49,11 @@ export type Attachment =
       filename: string
       snippet: string
     }
-  // | {
-  //     type: 'edited_image_file'
-  //     filename: string
-  //     content: FileReadToolOutput
-  //   }
+  | {
+      type: 'edited_image_file'
+      filename: string
+      content: FileReadToolOutput
+    }
   | {
       type: 'directory'
       path: string
@@ -210,7 +215,6 @@ export type Attachment =
   //   }
   | {
       type: 'command_permissions'
-      allowedTools: string[]
       model?: string
     }
   // | AgentMentionAttachment
@@ -416,6 +420,9 @@ export async function getAttachments(
         ),
         maybe('ide_opened_file', async () =>
           getOpenedFileFromIDE(ideSelection, toolUseContext),
+        ),
+        maybe('skill_listing', () =>
+          getSkillListingAttachments(toolUseContext),
         ),
       ]
 
@@ -744,6 +751,84 @@ async function getOpenedFileFromIDE(
     {
       type: 'opened_file_in_ide',
       filename: ideSelection.filePath,
+    },
+  ]
+}
+
+const sentSkillNames = new Map<string, Set<string>>()
+let suppressNextSkillListingFlag = false
+
+export function resetSentSkillNames(): void {
+  sentSkillNames.clear()
+  suppressNextSkillListingFlag = false
+}
+
+export function suppressNextSkillListing(): void {
+  suppressNextSkillListingFlag = true
+}
+
+export async function getSkillListingAttachments(
+  toolUseContext: ToolUseContext,
+): Promise<Attachment[]> {
+  if (
+    !toolUseContext.options.tools.some(t => toolMatchesName(t, SKILL_TOOL_NAME))
+  ) {
+    return []
+  }
+
+  const cwd = getProjectRoot()
+  const localCommands = await getSkillToolCommands(cwd)
+  const mcpSkills = toolUseContext
+    .getAppState()
+    .mcp.commands.filter(
+      cmd => cmd.type === 'prompt' && cmd.loadedFrom === 'mcp',
+    )
+  const allCommands =
+    mcpSkills.length > 0
+      ? uniqBy([...localCommands, ...mcpSkills], 'name')
+      : localCommands
+
+  const agentKey =
+    (toolUseContext as { agentId?: string }).agentId ?? ''
+  let sent = sentSkillNames.get(agentKey)
+  if (!sent) {
+    sent = new Set()
+    sentSkillNames.set(agentKey, sent)
+  }
+
+  if (suppressNextSkillListingFlag) {
+    suppressNextSkillListingFlag = false
+    for (const cmd of allCommands) {
+      sent.add(cmd.name)
+    }
+    return []
+  }
+
+  const newSkills = allCommands.filter(cmd => !sent.has(cmd.name))
+  if (newSkills.length === 0) {
+    return []
+  }
+
+  const isInitial = sent.size === 0
+  for (const cmd of newSkills) {
+    sent.add(cmd.name)
+  }
+
+  logForDebugging(
+    `Sending ${newSkills.length} skills via attachment (${isInitial ? 'initial' : 'dynamic'}, ${sent.size} total sent)`,
+  )
+
+  const content = formatCommandsWithinBudget(newSkills)
+  if (!content) {
+    return []
+  }
+
+  return [
+    {
+      type: 'skill_listing',
+      content,
+      skillCount: newSkills.length,
+      isInitial,
     },
   ]
 }

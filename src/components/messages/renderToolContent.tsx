@@ -21,6 +21,7 @@ export function renderToolUseContent(
   tool: Tool | undefined,
   input: Record<string, unknown> | undefined,
   verbose = false,
+  commands: unknown[] = [],
 ): React.ReactNode | null {
   if (!tool?.renderToolUseMessage || !input) {
     return null
@@ -30,7 +31,7 @@ export function renderToolUseContent(
     return normalizeToolRenderNode(tool.renderToolUseMessage(input, {
       theme: getActiveThemeName(),
       verbose,
-      commands: [],
+      commands,
     }))
   } catch {
     logForDebugging(`Error rendering tool use message for ${tool.name}`, { level: 'error' })

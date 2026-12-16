@@ -212,7 +212,7 @@ export const FRONTMATTER_REGEX = /^---\s*\n([\s\S]*?)---\s*\n?/
 * @参数 markdown 原始的 Markdown 内容 *
 *  @返回值 包含解析后的前文部分和正文部分（不含前文部分）的对象
  */
-export function parseFrontmatter(
+export function parseFrontmatter(//这里claude.md和skill.md的前言部分都是yaml格式，解析成对象
   markdown: string,
   sourcePath?: string,
 ): ParsedMarkdown {

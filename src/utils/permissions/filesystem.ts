@@ -980,8 +980,8 @@ export const getClaudeTempDir = memoize(function getClaudeTempDir(): string {
     process.env.TMPDIR ||
     (getPlatform() === 'windows' ? tmpdir() : '/tmp')
 
-  // Resolve symlinks in the base temp directory (e.g., /tmp -> /private/tmp on macOS)
-  // This ensures the path matches resolved paths in permission checks
+  // 解析基本临时目录中的符号链接（例如，macOS 上的 /tmp -> /private/tmp）
+  // 这可确保路径与权限检查中解析的路径匹配
   let resolvedBaseTmpDir = baseTmpDir
   try {
     resolvedBaseTmpDir = realpathSync(baseTmpDir)
@@ -1010,6 +1010,8 @@ export const getClaudeTempDir = memoize(function getClaudeTempDir(): string {
 export const getBundledSkillsRoot = memoize(
   function getBundledSkillsRoot(): string {
     const nonce = randomBytes(16).toString('hex')
-    return join(getClaudeTempDir(), 'bundled-skills', MACRO.VERSION, nonce)
+    const version =
+      typeof MACRO !== 'undefined' && MACRO?.VERSION ? MACRO.VERSION : 'dev'
+    return join(getClaudeTempDir(), 'bundled-skills', version, nonce)
   },
 )

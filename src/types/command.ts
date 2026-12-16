@@ -24,7 +24,7 @@ export type LocalCommandResult =
     }
   | { type: 'skip' } // Skip messages
 
-export type PromptCommand = {
+export type PromptCommand = {//skill
   type: 'prompt'
   progressMessage: string
   contentLength: number // Length of command content in characters (used for token estimation)

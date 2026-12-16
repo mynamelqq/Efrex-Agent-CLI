@@ -53,6 +53,11 @@ import { semanticNumber } from "../../utils/semanticNumber"
 import { renderToolUseMessage, renderToolResultMessage, renderToolUseErrorMessage } from './UI'
 import { expandPath } from '../../utils/path'
 import { PDF_MAX_PAGES_PER_READ, PDF_AT_MENTION_INLINE_THRESHOLD, PDF_EXTRACT_SIZE_THRESHOLD } from '../../constants/ApiLimits'
+import {
+  activateConditionalSkillsForPaths,
+  addSkillDirectories,
+  discoverSkillDirsForPaths,
+} from '../../skills/loadSkillsDir.js'
 const inputSchema = lazySchema(() =>
   z.strictObject({
 
@@ -483,22 +488,14 @@ export const FileReadTool = buildTool({
     }
 
     // Discover skills from this file's path (fire-and-forget, non-blocking)
-    // Skip in simple mode - no skills available
-    const cwd = getCwd()//举例：如果你读了一个 .tsx 文件，可能触发 React/前端相关 skill；
-    // if (!isEnvTruthy(process.env.CLAUDE_CODE_SIMPLE)) {
-    //   const newSkillDirs = await discoverSkillDirsForPaths([fullFilePath], cwd)
-    //   if (newSkillDirs.length > 0) {
-    //     // Store discovered dirs for attachment display
-    //     for (const dir of newSkillDirs) {
-    //       context.dynamicSkillDirTriggers?.add(dir)
-    //     }
-    //     // Don't await - let skill loading happen in the background
-    //     addSkillDirectories(newSkillDirs).catch(() => {})
-    //   }
-
-    //   // Activate conditional skills whose path patterns match this file
-    //   activateConditionalSkillsForPaths([fullFilePath], cwd)
-    // }
+    const cwd = getCwd()
+    const newSkillDirs = await discoverSkillDirsForPaths([fullFilePath], cwd)
+    if (newSkillDirs.length > 0) {
+      // Don't await - let skill loading happen in the background
+      addSkillDirectories(newSkillDirs).catch(() => {})
+    }
+    // Activate conditional skills whose path patterns match this file
+    activateConditionalSkillsForPaths([fullFilePath], cwd)
 
     try {
       return await callInner(

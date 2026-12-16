@@ -1,4 +1,5 @@
-import { readdir, readFile, realpath } from 'fs/promises'
+import { execFile } from 'child_process'
+import { readdir, readFile, realpath, stat } from 'fs/promises'
 import ignore from 'ignore'
 import memoize from 'lodash/memoize.js'
 import {
@@ -109,8 +110,8 @@ type SkillWithPath = {
   filePath: string
 }
 /**
- * Parse paths frontmatter from a skill, using the same format as CLAUDE.md rules.
- * Returns undefined if no paths are specified or if all patterns are match-all.
+ * 使用与 CLAUDE.md 规则相同的格式解析技能中的路径 frontmatter。
+ * 如果未指定路径或所有模式均匹配，则返回 undefined。
  */
 function parseSkillPaths(frontmatter: FrontmatterData): string[] | undefined {
   if (!frontmatter.paths) {
@@ -184,7 +185,6 @@ export function parseSkillFrontmatterFields(
       frontmatter.name != null ? String(frontmatter.name) : undefined,
     description,
     hasUserSpecifiedDescription: validatedDescription !== null,
-
     argumentHint:
       frontmatter['argument-hint'] != null
         ? String(frontmatter['argument-hint'])
@@ -335,14 +335,14 @@ export function createSkillCommand({
  * Loads skills from a /skills/ directory path.
  * Only supports directory format: skill-name/SKILL.md
  */
-async function loadSkillsFromSkillsDir(
+async function loadSkillsFromSkillsDir(//.efrex/skills下取 
   basePath: string,
   source: SettingSource,
 ): Promise<SkillWithPath[]> {
 
   let entries
   try {
-    entries = await readdir(basePath,{ withFileTypes: true })
+    entries = await readdir(basePath,{ withFileTypes: true })//读取文件夹/skills
     
   } catch (e: unknown) {
     if (!isFsInaccessible(e)) logError(e)
@@ -353,17 +353,17 @@ async function loadSkillsFromSkillsDir(
     entries.map(async (entry): Promise<SkillWithPath | null> => {
       try {
         // Only support directory format: skill-name/SKILL.md
-        if (!entry.isDirectory() && !entry.isSymbolicLink()) {
+        if (!entry.isDirectory() && !entry.isSymbolicLink()) {//如果不是目录也不是符号链接
           // Single .md files are NOT supported in /skills/ directory
           return null
         }
 
-        const skillDirPath = join(basePath, entry.name)
+        const skillDirPath = join(basePath, entry.name)//加上文件夹名称 就是技能目录路径
         const skillFilePath = join(skillDirPath, 'SKILL.md')
 
         let content: string
         try {
-          content = await readFile(skillFilePath, { encoding: 'utf-8' })
+          content = await readFile(skillFilePath, { encoding: 'utf-8' })//读取技能文件夹下的SKILL.md
         } catch (e: unknown) {
           // SKILL.md doesn't exist, skip this entry. Log non-ENOENT errors
           // (EACCES/EPERM/EIO) so permission/IO problems are diagnosable.
@@ -375,18 +375,19 @@ async function loadSkillsFromSkillsDir(
           return null
         }
 
-        const { frontmatter, content: markdownContent } = parseFrontmatter(
+        const { frontmatter, content: markdownContent } = parseFrontmatter(//解析skill.md的frontmatter和正文
           content,
           skillFilePath,
         )
 
         const skillName = entry.name
-        const parsed = parseSkillFrontmatterFields(//从解析到的fromt matter中提取技能的各个字段
+        const parsed = parseSkillFrontmatterFields(//从解析到的fromt matter中提取技能的各个字段  
+          //很多字段比如whentouse、name、description、argumentHint、argumentNames、version、disableModelInvocation、userInvocable、executionContext、agent、effort、shell等
           frontmatter,
           markdownContent,
           skillName,
         )
-        const paths = parseSkillPaths(frontmatter)
+        const paths = parseSkillPaths(frontmatter)//提取前言中的路径数组
 
         return {
           skill: createSkillCommand({
@@ -687,4 +688,191 @@ async function loadSkillsFromCommandsDir(
  */
 export function getDynamicSkills(): Command[] {
   return Array.from(dynamicSkills.values())
+}
+
+// Signal fired when dynamic skills are loaded or conditional skills are activated
+const skillsLoaded = createSignal()
+
+export function clearSkillCaches(): void {
+  getSkillDirCommands.cache?.clear?.()
+  loadMarkdownFilesForSubdir.cache?.clear?.()
+  conditionalSkills.clear()
+  activatedConditionalSkillNames.clear()
+}
+
+export function clearDynamicSkills(): void {
+  dynamicSkillDirs.clear()
+  dynamicSkills.clear()
+}
+
+export { getSkillDirCommands as getCommandDirCommands }
+export { clearSkillCaches as clearCommandCaches }
+export { transformSkillFiles }
+
+/**
+ * Register a callback to be invoked when dynamic skills are loaded.
+ * Returns an unsubscribe function.
+ */
+export function onDynamicSkillsLoaded(callback: () => void): () => void {
+  return skillsLoaded.subscribe(() => {
+    try {
+      callback()
+    } catch (error) {
+      logError(error)
+    }
+  })
+}
+
+async function isPathGitignored(dirPath: string, cwd: string): Promise<boolean> {
+  return new Promise(resolve => {
+    execFile(
+      'git',
+      ['check-ignore', '-q', dirPath],
+      { cwd },
+      err => {
+        // Exit code 0 means the path is gitignored; exit code 1 or 128 means not ignored / not a git repo
+        resolve(err === null)
+      },
+    )
+  })
+}
+
+/**
+ * Discovers skill directories by walking up from file paths to cwd.
+ * Only discovers directories below cwd (cwd-level skills are loaded at startup).
+ *
+ * @param filePaths Array of file paths to check
+ * @param cwd Current working directory (upper bound for discovery)
+ * @returns Array of newly discovered skill directories, sorted deepest first
+ */
+export async function discoverSkillDirsForPaths(
+  filePaths: string[],
+  cwd: string,
+): Promise<string[]> {
+  const resolvedCwd = cwd.endsWith(pathSep) ? cwd.slice(0, -1) : cwd
+  const newDirs: string[] = []
+
+  for (const filePath of filePaths) {
+    let currentDir = dirname(filePath)
+
+    while (currentDir.startsWith(resolvedCwd + pathSep)) {
+      const skillDir = join(currentDir, '.efrex', 'skills')
+
+      if (!dynamicSkillDirs.has(skillDir)) {
+        dynamicSkillDirs.add(skillDir)
+        try {
+          await stat(skillDir)
+          if (await isPathGitignored(currentDir, resolvedCwd)) {
+            logForDebugging(
+              `[skills] Skipped gitignored skills dir: ${skillDir}`,
+            )
+            continue
+          }
+          newDirs.push(skillDir)
+        } catch {
+          // Directory doesn't exist — already recorded above, continue
+        }
+      }
+
+      const parent = dirname(currentDir)
+      if (parent === currentDir) break
+      currentDir = parent
+    }
+  }
+
+  return newDirs.sort(
+    (a, b) => b.split(pathSep).length - a.split(pathSep).length,
+  )
+}
+
+/**
+ * Loads skills from the given directories and merges them into the dynamic skills map.
+ * Skills from directories closer to the file (deeper paths) take precedence.
+ */
+export async function addSkillDirectories(dirs: string[]): Promise<void> {
+  if (!isSettingSourceEnabled('projectSettings')) {
+    logForDebugging(
+      '[skills] Dynamic skill discovery skipped: projectSettings disabled',
+    )
+    return
+  }
+  if (dirs.length === 0) {
+    return
+  }
+
+  const loadedSkills = await Promise.all(
+    dirs.map(dir => loadSkillsFromSkillsDir(dir, 'projectSettings')),
+  )
+
+  // Process in reverse order (shallower first) so deeper paths override
+  for (let i = loadedSkills.length - 1; i >= 0; i--) {
+    for (const { skill } of loadedSkills[i] ?? []) {
+      if (skill.type === 'prompt') {
+        dynamicSkills.set(skill.name, skill)
+      }
+    }
+  }
+
+  const newSkillCount = loadedSkills.flat().length
+  if (newSkillCount > 0) {
+    logForDebugging(
+      `[skills] Dynamically discovered ${newSkillCount} skills from ${dirs.length} directories`,
+    )
+  }
+
+  skillsLoaded.emit()
+}
+
+/**
+ * Activates conditional skills (skills with paths frontmatter) whose path
+ * patterns match the given file paths. Activated skills are added to the
+ * dynamic skills map, making them available to the model.
+ */
+export function activateConditionalSkillsForPaths(
+  filePaths: string[],
+  cwd: string,
+): string[] {
+  if (conditionalSkills.size === 0) {
+    return []
+  }
+
+  const activated: string[] = []
+
+  for (const [name, skill] of conditionalSkills) {
+    if (skill.type !== 'prompt' || !skill.paths || skill.paths.length === 0) {
+      continue
+    }
+
+    const skillIgnore = ignore().add(skill.paths)
+    for (const filePath of filePaths) {
+      const relativePath = isAbsolute(filePath)
+        ? relative(cwd, filePath)
+        : filePath
+
+      if (
+        !relativePath ||
+        relativePath.startsWith('..') ||
+        isAbsolute(relativePath)
+      ) {
+        continue
+      }
+
+      if (skillIgnore.ignores(relativePath)) {
+        dynamicSkills.set(name, skill)
+        conditionalSkills.delete(name)
+        activatedConditionalSkillNames.add(name)
+        activated.push(name)
+        logForDebugging(
+          `[skills] Activated conditional skill '${name}' (matched path: ${relativePath})`,
+        )
+        break
+      }
+    }
+  }
+
+  if (activated.length > 0) {
+    skillsLoaded.emit()
+  }
+
+  return activated
 }

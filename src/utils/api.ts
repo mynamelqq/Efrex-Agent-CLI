@@ -79,9 +79,12 @@ export async function toolToAPISchema(
         ? tool.inputJSONSchema
         : toJSONSchema(tool.inputSchema)
     ) as Anthropic.Tool.InputSchema
+    const description = tool.prompt
+      ? await tool.prompt()
+      : tool.searchHint || tool.name
     base = {
       name: tool.name,
-      description: tool.searchHint || tool.name,
+      description,
       input_schema,
     }
     cache.set(cacheKey, base)
@@ -562,17 +565,38 @@ export function normalizeAttachmentForAPI(
         }),
       ])
     }
-    // case 'opened_file_in_ide': {
-    //   return wrapMessagesInSystemReminder([
-    //     createUserMessage({
-    //       content: `The user opened the file ${attachment.filename} in the IDE. This may or may not be related to the current task.`,
-    //       isMeta: true,
-    //     }),
-    //   ])
-    // }
-
-
+    case 'skill_listing': {
+      if (!attachment.content) {
+        return []
+      }
+      return wrapMessagesInSystemReminder([
+        createUserMessage({
+          content: `The following skills are available for use with the Skill tool:\n\n${attachment.content}`,
+          isMeta: true,
+        }),
+      ])
+    }
+    case 'invoked_skills': {
+      if (attachment.skills.length === 0) {
+        return []
+      }
+      const skillsContent = attachment.skills
+        .map(
+          skill =>
+            `### Skill: ${skill.name}\nPath: ${skill.path}\n\n${skill.content}`,
+        )
+        .join('\n\n---\n\n')
+      return wrapMessagesInSystemReminder([
+        createUserMessage({
+          content: `The following skills were invoked in this session. Continue to follow these guidelines:\n\n${skillsContent}`,
+          isMeta: true,
+        }),
+      ])
+    }
+    case 'dynamic_skill':
+    case 'command_permissions': {
       return []
+    }
   }
 
   // Handle legacy attachments that were removed

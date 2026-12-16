@@ -1,7 +1,7 @@
 import { feature } from 'bun:bundle';
 import type { ContentBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources';
 import { randomUUID } from 'crypto';
-import { setPromptId } from '../../bootstrap/state.js';
+import { addInvokedSkill, setPromptId } from '../../bootstrap/state.js';
 import {  CommandResult, type Command,
   type CommandBase,}from "src/types/command.js"
 import {
@@ -28,7 +28,7 @@ import type { QueuedCommand } from 'src/types/textInputTypes.js';
 import {  getSessionId } from '../../bootstrap/state.js';
 import { COMMAND_MESSAGE_TAG, COMMAND_NAME_TAG } from '../../constants/xml.js';
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js';
-import type { CommandResultDisplay } from '../../types/command.js';
+import type { CommandResultDisplay, PromptCommand } from '../../types/command.js';
 import { createAbortController } from '../abortController.js';
 import { logForDebugging } from '../debug.js';
 import { isEnvTruthy } from '../envUtils.js';
@@ -43,7 +43,8 @@ import {
   createUserInterruptionMessage,
   createUserMessage,
   prepareUserContent,
-  formatCommandInputTags,createCommandInputMessage,isSystemLocalCommandMessage
+  formatCommandInputTags,createCommandInputMessage,isSystemLocalCommandMessage,
+  createAttachmentMessage
 } from '../messages.js';
 import { hasPermissionsToUseTool } from '../permissions/permissions.js';
 
@@ -58,6 +59,7 @@ type SlashCommandResult = ProcessUserInputBaseResult & {
   command: Command;
 };
 import { createSyntheticUserCaveatMessage } from '../messages.js';
+import { getAttachmentMessages } from '../attachments.js';
 /**
  * Determines if a string looks like a valid command name.
  * Valid command names only contain letters, numbers, colons, hyphens, and underscores.
@@ -407,7 +409,7 @@ async function getMessagesForSlashCommand(
             };
 
             return {
-              messages: buildPostCompactMessages(compacted),
+              messages: buildPostCompactMessages(compacted) as SlashCommandResult['messages'],
               shouldQuery: false,
               command,
               resultText: result.displayText,
@@ -473,6 +475,16 @@ async function getMessagesForSlashCommand(
           };
         }
       }
+      case 'prompt': {
+        return getMessagesForPromptSlashCommand(
+          command,
+          args,
+          context,
+          precedingInputBlocks,
+          [],
+          uuid,
+        );
+      }
     }
   } catch (e) {
     if (e instanceof MalformedCommandError) {
@@ -495,4 +507,137 @@ async function getMessagesForSlashCommand(
 }
 function formatCommandInput(command: CommandBase, args: string): string {
   return formatCommandInputTags(getCommandName(command), args);
+}
+/**
+ * Formats the metadata for a slash command loading message.
+ */
+function formatSlashCommandLoadingMetadata(commandName: string, args?: string): string {
+  return [
+    `<${COMMAND_MESSAGE_TAG}>${commandName}</${COMMAND_MESSAGE_TAG}>`,
+    `<${COMMAND_NAME_TAG}>/${commandName}</${COMMAND_NAME_TAG}>`,
+    args ? `<command-args>${args}</command-args>` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+/**
+ * Formats the metadata for a skill loading message.
+ * Used by the Skill tool and for subagent skill preloading.
+ */
+export function formatSkillLoadingMetadata(skillName: string, _progressMessage: string = 'loading'): string {
+  // Use skill name only - UserCommandMessage renders as "Skill(name)"
+  return [
+    `<${COMMAND_MESSAGE_TAG}>${skillName}</${COMMAND_MESSAGE_TAG}>`,
+    `<${COMMAND_NAME_TAG}>${skillName}</${COMMAND_NAME_TAG}>`,
+    `<skill-format>true</skill-format>`,
+  ].join('\n');
+}
+
+/**
+ * 格式化命令（技能或斜线命令）的加载元数据。
+ * 用户可调用的技能使用斜杠命令格式（/名称），而仅模型技能使用技能格式（“X 技能正在运行”）。
+ */
+function formatCommandLoadingMetadata(command: CommandBase & PromptCommand, args?: string): string {
+  // 使用 command.name （包含插件前缀的限定名称，例如
+  // "product-management:feature-spec") 而不是 userFacingName() ，这可能
+  // 通过 displayName 后备去除插件前缀。
+  // 用户可调用的技能应显示为/命令名称，就像常规斜杠命令一样
+  if (command.userInvocable !== false) {
+    return formatSlashCommandLoadingMetadata(command.name, args);
+  }
+  // Model-only skills (userInvocable: false) show as "The X skill is running"
+  if (command.loadedFrom === 'skills' || command.loadedFrom === 'plugin' || command.loadedFrom === 'mcp') {
+    return formatSkillLoadingMetadata(command.name, command.progressMessage);
+  }
+  return formatSlashCommandLoadingMetadata(command.name, args);
+}
+export async function processPromptSlashCommand(
+  commandName: string,
+  args: string,
+  commands: Command[],
+  context: ToolUseContext,
+  imageContentBlocks: ContentBlockParam[] = [],
+): Promise<SlashCommandResult> {
+  const command = findCommand(commandName, commands);
+  if (!command) {
+    throw new MalformedCommandError(`Unknown command: ${commandName}`);
+  }
+  if (command.type !== 'prompt') {
+    throw new Error(
+      `Unexpected ${command.type} command. Expected 'prompt' command. Use /${commandName} directly in the main conversation.`,
+    );
+  }
+  return getMessagesForPromptSlashCommand(command, args, context, [], imageContentBlocks);
+}
+async function getMessagesForPromptSlashCommand(
+  command: CommandBase & PromptCommand,
+  args: string,
+  context: ToolUseContext,
+  precedingInputBlocks: ContentBlockParam[] = [],
+  imageContentBlocks: ContentBlockParam[] = [],
+  uuid?: string,
+): Promise<SlashCommandResult> {
+  const result = await command.getPromptForCommand(args, context);//提示词函数
+
+  // 记录技能调用以进行压缩保存，范围由代理上下文确定。
+  // 技能用其 agentId 进行标记，因此在压缩过程中仅恢复属于当前代理的技能（防止跨代理泄漏）。
+  const skillPath = command.source ? `${command.source}:${command.name}` : command.name;
+  const skillContent = result
+    .filter((b): b is TextBlockParam => b.type === 'text')
+    .map(b => b.text)
+    .join('\n\n');
+  addInvokedSkill(command.name, skillPath, skillContent,  null);
+
+  const metadata = formatCommandLoadingMetadata(command, args);//元信息
+
+
+  // Create content for the main message, including any pasted images
+  const mainMessageContent: ContentBlockParam[] =
+    imageContentBlocks.length > 0 || precedingInputBlocks.length > 0
+      ? [...imageContentBlocks, ...precedingInputBlocks, ...result]
+      : result;
+
+  // Extract attachments from command arguments (@-mentions, MCP resources,
+  // agent mentions in SKILL.md). skipSkillDiscovery prevents the SKILL.md
+  // content itself from triggering discovery — it's meta-content, not user
+  // intent, and a large SKILL.md (e.g. 110KB) would fire chunked AKI queries
+  // adding seconds of latency to every skill invocation.
+  const attachmentMessages = await toArray(
+    getAttachmentMessages(
+      result
+        .filter((block): block is TextBlockParam => block.type === 'text')
+        .map(block => block.text)
+        .join(' '),
+      context,
+      null,
+      [], // queuedCommands - handled by query.ts for mid-turn attachments
+      context.messages,
+      'repl_main_thread',
+      { skipSkillDiscovery: true },
+    ),
+  );
+
+  const messages = [
+    createUserMessage({
+      content: metadata,
+      uuid,
+    }),
+    createUserMessage({
+      content: mainMessageContent,
+      isMeta: true,
+    }),
+    ...attachmentMessages,
+    createAttachmentMessage({
+      type: 'command_permissions',
+      model: command.model,
+    }),
+  ];
+
+  return {
+    messages,
+    shouldQuery: true,
+    model: command.model,
+    effort: command.effort,
+    command,
+  };
 }

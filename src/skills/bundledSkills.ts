@@ -46,24 +46,27 @@ const bundledSkills: Command[] = []
  * They follow the same pattern as registerPostSamplingHook() for internal features.
  */
 export function registerBundledSkill(definition: BundledSkillDefinition): void {
-  const { files } = definition
-
+  const { files } = definition//取出 Skill 附带的文件，比如脚本、模板、参考文档
+//执行一个内置 Skill 时，先把它附带的文件释放到本地目录，再把目录信息加到提示词里。文件只释放一次，并发调用也共用同一次释放任务。
+//文件只释放一次，并发调用也共用同一次释放任务。
   let skillRoot: string | undefined
   let getPromptForCommand = definition.getPromptForCommand
-
+//先保存原来的提示词生成函数。如果 Skill 没有附带文件，就直接用原函数。
+// 有文件时，进入下面的处理：
   if (files && Object.keys(files).length > 0) {
-    skillRoot = getBundledSkillExtractDir(definition.name)
+    skillRoot = getBundledSkillExtractDir(definition.name)//提取skill根目录
     // Closure-local memoization: extract once per process.
     // Memoize the promise (not the result) so concurrent callers await
     // the same extraction instead of racing into separate writes.
-    let extractionPromise: Promise<string | null> | undefined
-    const inner = definition.getPromptForCommand
+    let extractionPromise: Promise<string | null> | undefined//保存文件释放任务
+    const inner = definition.getPromptForCommand//保存原函数，后面包装它时还要调用。
     getPromptForCommand = async (args, ctx) => {
-      extractionPromise ??= extractBundledSkillFiles(definition.name, files)
-      const extractedDir = await extractionPromise
-      const blocks = await inner(args, ctx)
+      //第一次执行时启动释放任务，并立即保存 Promise；后续执行直接等待同一个 Promise。 即使两次调用同时发生，也不会重复写文件。
+      extractionPromise ??= extractBundledSkillFiles(definition.name, files)//释放文件到磁盘
+      const extractedDir = await extractionPromise//等文件释放完成，取得目录。
+      const blocks = await inner(args, ctx)//调原函数生成提示词 blocks。
       if (extractedDir === null) return blocks
-      return prependBaseDir(blocks, extractedDir)
+      return prependBaseDir(blocks, extractedDir)//否则通过 prependBaseDir 给提示词加上文件所在目录，让模型知道去哪里找 Skill 的资源
     }
   }
 

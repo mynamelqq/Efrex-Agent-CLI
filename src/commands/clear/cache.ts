@@ -14,6 +14,8 @@ import {
 
 } from '../../context.js'
 import { clearStoredImagePaths } from '../../utils/imageStore.js'
+import { clearCommandsCache } from '../../commands.js'
+import { resetSentSkillNames } from '../../utils/attachments.js'
 /**
  * Clear all session-related caches.
  * Call this when resuming a session to ensure fresh file/skill discovery.
@@ -37,4 +39,6 @@ export function clearSessionCaches(
   getSessionStartDate.cache.clear?.()
   // Clear stored image paths cache
   clearStoredImagePaths()
+  clearCommandsCache()
+  resetSentSkillNames()
 }

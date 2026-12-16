@@ -22,7 +22,12 @@ import { SettingSource } from './utils/settings/constants.js';
 import { logForDebugging } from './utils/debug.js';
 import { logError } from './utils/log.js';
 import { toError } from './utils/errors.js';
-import { getSkillDirCommands } from './skills/loadSkillsDir.js';
+import {
+  clearSkillCaches,
+  getDynamicSkills,
+  getSkillDirCommands,
+} from './skills/loadSkillsDir.js';
+import { getBundledSkills } from './skills/bundledSkills.js';
 export const COMMANDS = memoize((): Command[] => [
   model,
   effort,
@@ -38,6 +43,7 @@ export const COMMANDS = memoize((): Command[] => [
 
 async function getSkills(cwd: string): Promise<{
   skillDirCommands: Command[]
+  bundledSkills: Command[]
 }> {
   try {
     const [skillDirCommands] = await Promise.all([
@@ -53,8 +59,11 @@ async function getSkills(cwd: string): Promise<{
     logForDebugging(
       `getSkills returning: ${skillDirCommands.length} skill dir commands`,
     )
+      // Bundled skills are registered synchronously at startup
+    const bundledSkills = getBundledSkills()
     return {
       skillDirCommands,
+      bundledSkills,
     }
   } catch (err) {
     // This should never happen since we catch at the Promise level, but defensive
@@ -62,6 +71,7 @@ async function getSkills(cwd: string): Promise<{
     logForDebugging('Unexpected error in getSkills, returning empty')
     return {
       skillDirCommands: [],
+      bundledSkills: [],
     }
   }
 }
@@ -71,11 +81,13 @@ async function getSkills(cwd: string): Promise<{
  */
 const loadAllCommands = memoize(async (cwd: string): Promise<Command[]> => {
     const [
-    { skillDirCommands },
+    { skillDirCommands,  bundledSkills },
+    
   ] = await Promise.all([
     getSkills(cwd),
   ])
   return [
+    ...bundledSkills,
     ...skillDirCommands,
     ...COMMANDS(),
   ]
@@ -173,7 +185,53 @@ export type PromptCommand = {
 }
 
 
-
+// SkillTool shows ALL prompt-based commands that the model can invoke
+// This includes both skills (from /skills/) and commands (from /commands/)
+export const getSkillToolCommands = memoize(
+  async (cwd: string): Promise<Command[]> => {
+    const allCommands = await getCommands(cwd)
+    return allCommands.filter(
+      cmd =>
+        cmd.type === 'prompt' &&
+        !cmd.disableModelInvocation &&
+        cmd.source !== 'builtin' &&
+        // Always include skills from /skills/ dirs, bundled skills, and legacy /commands/ entries
+        // (they all get an auto-derived description from the first line if frontmatter is missing).
+        // Plugin/MCP commands still require an explicit description to appear in the listing.
+        (cmd.loadedFrom === 'bundled' ||
+          cmd.loadedFrom === 'skills' ||
+          cmd.loadedFrom === 'commands_DEPRECATED' ||
+          cmd.hasUserSpecifiedDescription ||
+          cmd.whenToUse),
+    )
+  },
+)
+// Filters commands to include only skills. Skills are commands that provide
+// specialized capabilities for the model to use. They are identified by
+// loadedFrom being 'skills', 'plugin', or 'bundled', or having disableModelInvocation set.
+export const getSlashCommandToolSkills = memoize(
+  async (cwd: string): Promise<Command[]> => {
+    try {
+      const allCommands = await getCommands(cwd)
+      return allCommands.filter(
+        cmd =>
+          cmd.type === 'prompt' &&
+          cmd.source !== 'builtin' &&
+          (cmd.hasUserSpecifiedDescription || cmd.whenToUse) &&
+          (cmd.loadedFrom === 'skills' ||
+            cmd.loadedFrom === 'plugin' ||
+            cmd.loadedFrom === 'bundled' ||
+            cmd.disableModelInvocation),
+      )
+    } catch (error) {
+      logError(toError(error))
+      // Return empty array rather than throwing - skills are non-critical
+      // This prevents skill loading failures from breaking the entire system
+      logForDebugging('Returning empty skills array due to load failure')
+      return []
+    }
+  },
+)
 /**
  * Returns commands available to the current user. The expensive loading is
  * memoized, but availability and isEnabled checks run fresh every call so
@@ -183,31 +241,25 @@ export async function getCommands(cwd: string): Promise<Command[]> {
   const allCommands = await loadAllCommands(cwd)
 
   // Get dynamic skills discovered during file operations
-  const dynamicSkills =[]as Command[] //getDynamicSkills()
+  const dynamicSkills = getDynamicSkills()
 
   // Build base commands without dynamic skills
-  // const baseCommands = allCommands.filter(
-  //   _ => meetsAvailabilityRequirement(_) && isCommandEnabled(_),
-  // )
-  return allCommands
+  const baseCommands = allCommands.filter(_ => isCommandEnabled(_))
   if (dynamicSkills.length === 0) {
-    return allCommands
+    return baseCommands
   }
 
   // Dedupe dynamic skills - only add if not already present
   const baseCommandNames = new Set(baseCommands.map(c => c.name))
   const uniqueDynamicSkills = dynamicSkills.filter(
-    s =>
-      !baseCommandNames.has(s.name) &&
-      meetsAvailabilityRequirement(s) &&
-      isCommandEnabled(s),
+    s => !baseCommandNames.has(s.name) && isCommandEnabled(s),
   )
 
   if (uniqueDynamicSkills.length === 0) {
     return baseCommands
   }
 
-  // Insert dynamic skills after plugin skills but before built-in commands
+  // Insert dynamic skills after plugin/disk skills but before built-in commands
   const builtInNames = new Set(COMMANDS().map(c => c.name))
   const insertIndex = baseCommands.findIndex(c => builtInNames.has(c.name))
 
@@ -220,4 +272,21 @@ export async function getCommands(cwd: string): Promise<Command[]> {
     ...uniqueDynamicSkills,
     ...baseCommands.slice(insertIndex),
   ]
+}
+
+/**
+ * Clear memoization caches for command lookups without wiping dynamically discovered skills.
+ */
+export function clearCommandMemoizationCaches(): void {
+  loadAllCommands.cache?.clear?.()
+  getSkillToolCommands.cache?.clear?.()
+  getSlashCommandToolSkills.cache?.clear?.()
+}
+
+/**
+ * Clear all command and skill disk caches (called on file change or /clear).
+ */
+export function clearCommandsCache(): void {
+  clearSkillCaches()
+  clearCommandMemoizationCaches()
 }

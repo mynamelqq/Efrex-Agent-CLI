@@ -359,6 +359,15 @@ export function addLineNumbers({
   //   })
   //   .join('\n')
 }
+
+/**
+ * Inverse of addLineNumbers — strips the `N→` or `N\t` prefix from a single
+ * line. Co-located so format changes here and in addLineNumbers stay in sync.
+ */
+export function stripLineNumberPrefix(line: string): string {
+  const match = line.match(/^\s*\d+[\u2192\t](.*)$/)
+  return match?.[1] ?? line
+}
 export function safeResolvePath(
   filePath: string,
 ): { resolvedPath: string; isSymlink: boolean; isCanonical: boolean } {

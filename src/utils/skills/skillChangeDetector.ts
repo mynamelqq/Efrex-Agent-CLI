@@ -1,10 +1,15 @@
 import chokidar, { type FSWatcher } from 'chokidar'
 import * as platformPath from 'path'
 import {
+  clearCommandMemoizationCaches,
+  clearCommandsCache,
+} from '../../commands.js'
+import {
   clearSkillCaches,
   getSkillsPath,
   onDynamicSkillsLoaded,
 } from '../../skills/loadSkillsDir.js'
+import { resetSentSkillNames } from '../attachments.js'
 import { registerCleanup } from '../cleanupRegistry.js'
 import { createSignal } from '../signal.js'
 import { logForDebugging } from '../debug.js'
@@ -24,6 +29,7 @@ const FILE_STABILITY_POLL_INTERVAL_MS = 500
  * trades negligible latency for far fewer stat() calls than the default 100ms.
  */
 const POLLING_INTERVAL_MS = 2000
+const RELOAD_DEBOUNCE_MS = 300
 
 /**
  * Bun's native fs.watch() has a PathWatcherManager deadlock (oven-sh/bun#27469,
@@ -146,7 +152,7 @@ export const subscribe = skillsChanged.subscribe
 async function getWatchablePaths(): Promise<string[]> {//提供可监视的路径数组
   const paths: string[] = []
 
-  // User skills directory (~/.claude/skills)
+  // User skills directory (~/.efrex/skills)
   const userSkillsPath = getSkillsPath('userSettings', 'skills')
   if (userSkillsPath) {
     try {
@@ -157,7 +163,7 @@ async function getWatchablePaths(): Promise<string[]> {//提供可监视的路�
     }
   }
 
-  // User commands directory (~/.claude/commands)
+  // User commands directory (~/.efrex/commands)
   const userCommandsPath = getSkillsPath('userSettings', 'commands')
   if (userCommandsPath) {
     try {
@@ -168,7 +174,7 @@ async function getWatchablePaths(): Promise<string[]> {//提供可监视的路�
     }
   }
 
-  // Project skills directory (.claude/skills)
+  // Project skills directory (.efrex/skills)
   const projectSkillsPath = getSkillsPath('projectSettings', 'skills')
   if (projectSkillsPath) {
     try {
@@ -181,7 +187,7 @@ async function getWatchablePaths(): Promise<string[]> {//提供可监视的路�
     }
   }
 
-  // Project commands directory (.claude/commands)
+  // Project commands directory (.efrex/commands)
   const projectCommandsPath = getSkillsPath('projectSettings', 'commands')
   if (projectCommandsPath) {
     try {

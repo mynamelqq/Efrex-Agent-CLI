@@ -8,6 +8,10 @@ import React, {
 import chalk from 'chalk';
 // import { useMainLoopModel } from './hooks/useMainLoopModel.js';
 import { Command, getCommandName } from './types/command.js';
+import { getCommands } from './commands.js';
+import { getCwd } from './utils/cwd.js';
+import { skillChangeDetector } from './utils/skills/skillChangeDetector.js';
+import { uniqBy } from 'lodash';
 import { restoreSessionStateFromLog } from './utils/sessionRestore.js';
 import { cwd } from 'process';
 import { useQueueProcessor } from './hooks/useQueueProcessor.js';
@@ -34,12 +38,18 @@ import { CollapsedReadSearchContent } from './components/messages/CollapsedReadS
 import type { RenderableMessage } from './package/message.js';
 import { Box, Text, useApp, useInput, useWindowSize } from './ink.js';
 import { getTerminalFocused } from './ink/terminal-focus-state.js';
-import { resetCostState, switchSession } from './bootstrap/state.js';
+import {
+	getOriginalCwd,
+	resetCostState,
+	switchSession
+} from './bootstrap/state.js';
 import { stringWidth } from './ink/stringWidth.js';
 import {
 	createFileStateCacheWithSizeLimit,
+	mergeFileStateCaches,
 	READ_FILE_STATE_CACHE_SIZE
 } from './utils/fileStateCache.js';
+import { extractReadFilesFromMessages } from './utils/queryHelpers.js';
 import {
 	selectableUserMessagesFilter,
 	messagesAfterAreOnlySynthetic
@@ -90,7 +100,6 @@ import { query } from './query.js';
 import { handlePromptSubmit } from './utils/handlePromptSubmit.js';
 import { getAnthropicModel, getEffortLevel } from './utils/anthropicConfig.js';
 import { getInitialSettings } from './utils/settings/settings.js';
-import { FileStateCache } from './utils/fileStateCache.js';
 import { getSystemPrompt } from './constants/prompts.js';
 import { getUserContext, getSystemContext } from './context.js';
 import { extractTag, isSystemLocalCommandMessage } from './utils/messages.js';
@@ -861,10 +870,12 @@ function buildLocalCommandViewport(
 	const commandName = extractTag(content, COMMAND_NAME_TAG);
 	if (commandName) {
 		const args = extractTag(content, COMMAND_ARGS_TAG)?.trim() ?? '';
+		const isSkillFormat = extractTag(content, 'skill-format')?.trim() === 'true';
+		const displayLabel = isSkillFormat ? `Skill(${commandName})` : commandName;
 		return {
 			id: fallbackId,
 			role: 'user',
-			text: args ? `${commandName} ${args}` : commandName,
+			text: args ? `${displayLabel} ${args}` : displayLabel,
 			commandType: 'slash',
 			toolName: commandName
 		};
@@ -988,13 +999,15 @@ function renderCompactMcpCall(
 function buildAssistantToolUseRenderItem(
 	tool: Tool | undefined,
 	block: Record<string, unknown>,
-	verbose: boolean
+	verbose: boolean,
+	commands: Command[] = []
 ): ToolUseRenderItem {
 	const parsedToolUse = parseAssistantToolUse(tool, block);
 	const renderedToolUseMessage = renderToolUseContent(
 		tool,
 		parsedToolUse.parsedInput,
-		verbose
+		verbose,
+		commands
 	);
 	const fallbackLabel = parsedToolUse.userFacingToolName;
 
@@ -1025,7 +1038,8 @@ function getAssistantToolUseViewportMessages(
 	message: MessageType,
 	fallbackId: number,
 	tools: readonly Tool[],
-	verbose: boolean
+	verbose: boolean,
+	commands: Command[] = []
 ): ViewportMessage[] {
 	const content = message.message?.content;
 	if (!Array.isArray(content)) {
@@ -1059,7 +1073,8 @@ function getAssistantToolUseViewportMessages(
 			const item = buildAssistantToolUseRenderItem(
 				tool,
 				typedBlock,
-				verbose
+				verbose,
+				commands
 			);
 			const toolUseId =
 				typeof typedBlock.id === 'string' ? typedBlock.id : undefined;
@@ -1094,7 +1109,8 @@ function getAssistantViewportMessagesInContentOrder(
 	message: MessageType,
 	fallbackId: number,
 	tools: readonly Tool[],
-	verbose: boolean
+	verbose: boolean,
+	commands: Command[] = []
 ): ViewportMessage[] {
 	const content = message.message?.content;
 	if (isNoResponseRequestedMessage(message)) {
@@ -1191,7 +1207,8 @@ function getAssistantViewportMessagesInContentOrder(
 			const item = buildAssistantToolUseRenderItem(
 				tool,
 				typedBlock,
-				verbose
+				verbose,
+				commands
 			);
 			const compactMcpLabel = !verbose
 				? (getCompactMcpToolLabel(tool, toolName) ?? undefined)
@@ -1353,7 +1370,8 @@ function buildViewportMessages(
 	completedTurnFooters: CompletedTurnFooter[] = [],
 	verbose = false,
 	currentTimeMs = Date.now(),
-	isLoading = false
+	isLoading = false,
+	commands: Command[] = []
 ): ViewportMessage[] {
 	const viewportMessages: ViewportMessage[] = [];
 	// CollapsedReadSearchGroup is handled before every legacy Message helper
@@ -1524,7 +1542,8 @@ function buildViewportMessages(
 					message,
 					fallbackId,
 					tools,
-					verbose
+					verbose,
+					commands
 				);
 			if (assistantViewportMessages.length > 0) {
 				registerAssistantToolUseViewportMessages(
@@ -2509,8 +2528,22 @@ export default function QueryApp({
 		current: provisionContentReplacementState(initialMessages, initialContentReplacements),
 	}));
 
-	// Local state for commands (hot-reloadable when skill files change)
+	// 命令的本地状态（技能文件更改时可热重新加载）
 	const [localCommands, setLocalCommands] = useState(initialCommands);
+	useEffect(() => {
+		let cancelled = false;
+		const unsubscribe = skillChangeDetector.subscribe(() => {
+			void getCommands(getCwd()).then(updatedCommands => {
+				if (!cancelled) {
+					setLocalCommands(updatedCommands);
+				}
+			});
+		});
+		return () => {
+			cancelled = true;
+			unsubscribe();
+		};
+	}, []);
 	// Must keep a stable identity: this feeds the buildViewportMessages memo,
 	// and getAllBaseTools() returns a fresh array every call. A new array per
 	// render invalidates that memo, which rebuilds every message's React node,
@@ -2520,7 +2553,12 @@ export default function QueryApp({
 		() => (initialTools.length > 0 ? initialTools : getAllBaseTools()),
 		[initialTools]
 	);
-	const mergedCommands = initialCommands;
+	const mergedCommands = useMemo(() => {
+		if (mcp.commands.length === 0) {
+			return localCommands;
+		}
+		return uniqBy([...localCommands, ...mcp.commands], 'name');
+	}, [localCommands, mcp.commands]);
 	const commands = useMemo(
 		() => (disableSlashCommands ? [] : mergedCommands),
 		[disableSlashCommands, mergedCommands]
@@ -2577,6 +2615,34 @@ export default function QueryApp({
 		createFileStateCacheWithSizeLimit(READ_FILE_STATE_CACHE_SIZE)
 	);
 	const readFileState = useRef(initialReadFileState);
+
+	// Helper to restore read file state from messages (used for resume flows).
+	// This allows editing files that were read in previous sessions.
+	const restoreReadFileState = useCallback(
+		(messages: MessageType[], cwd: string) => {
+			const extracted = extractReadFilesFromMessages(
+				messages,
+				cwd,
+				READ_FILE_STATE_CACHE_SIZE
+			);
+			readFileState.current = mergeFileStateCaches(
+				readFileState.current,
+				extracted
+			);
+		},
+		[]
+	);
+
+	// Extract read file state from initialMessages on mount.
+	// Covers CLI startup resume (--resume / --continue) where messages are
+	// passed as props rather than through the in-session resume callback.
+	useEffect(() => {
+		if (initialMessages && initialMessages.length > 0) {
+			restoreReadFileState(initialMessages, getOriginalCwd());
+		}
+		// Only run on mount - initialMessages shouldn't change during component lifetime
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
 	const [selectedCommandIndex, setSelectedCommandIndex] = useState(0);
 	const appState = React.useSyncExternalStore(
 		store.subscribe,
@@ -2644,7 +2710,6 @@ export default function QueryApp({
 	const abortControllerRef = useRef<AbortController | null>(null);
 	abortControllerRef.current = abortController;
 	const userCancelAbortRef = useRef(false);
-	const readFileStateRef = useRef(new FileStateCache(500, 50 * 1024 * 1024));
 	const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const nextPlaceholderIdRef = useRef(1);
 	const scrollRef = useRef<ScrollBoxHandle | null>(null);
@@ -2773,7 +2838,7 @@ export default function QueryApp({
 				// void updateSessionName(log.agentName);
 
 				// Restore read file state from the message history
-				// restoreReadFileState(messages, log.projectPath ?? getOriginalCwd());
+				restoreReadFileState(messages, log.projectPath ?? getOriginalCwd());
 
 				// Clear any active loading state (no queryId since we're not in a query)
 				loadingStartTimeRef.current = null;
@@ -2838,7 +2903,14 @@ export default function QueryApp({
 				throw error;
 			}
 		},
-		[resetLoadingState, setAppState, setMessages, setInputValue, setToolJSX]
+		[
+			resetLoadingState,
+			restoreReadFileState,
+			setAppState,
+			setMessages,
+			setInputValue,
+			setToolJSX
+		]
 	);
 	const handleCyclePermissionMode = useCallback(() => {
 		const { nextMode, context: preparedContext } = cyclePermissionMode(
@@ -3933,14 +4005,16 @@ export default function QueryApp({
 				completedTurnFooters,
 				false,
 				Date.now(),
-				loading
+				loading,
+				commands
 			),
 		[
 			renderMessages,
 			renderTools,
 			completedTurnFooters,
 			isTranscriptMode,
-			loading
+			loading,
+			commands
 		]
 	);
 	const [remountKey, setRemountKey] = useState(0);

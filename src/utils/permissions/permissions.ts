@@ -36,6 +36,7 @@ import {
   permissionRuleValueFromString,
   permissionRuleValueToString,
 } from './permissionRuleParser.js'
+import { getToolNameForPermissionCheck } from 'packages/mcp-client/src/index.js'
 
 const PERMISSION_RULE_SOURCES = [
   ...SETTING_SOURCES,
@@ -667,4 +668,19 @@ function convertRulesToUpdates(
   }
 
   return updates
+}
+/**
+ * Map of rule contents to the associated rule for a given tool.
+ * e.g. the string key is "prefix:*" from "Bash(prefix:*)" for BashTool
+ */
+export function getRuleByContentsForTool(
+  context: ToolPermissionContext,
+  tool: Tool,
+  behavior: PermissionBehavior,
+): Map<string, PermissionRule> {
+  return getRuleByContentsForToolName(
+    context,
+    getToolNameForPermissionCheck(tool),
+    behavior,
+  )
 }

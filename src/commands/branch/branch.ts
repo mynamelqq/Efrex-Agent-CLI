@@ -102,7 +102,7 @@ async function createFork(customTitle?: string): Promise<{
   // as FROZEN and sent as full content (prompt cache miss + permanent overage).
   // sessionId 必须重写，因为 loadTranscriptFile 键由
   // 会话消息的 sessionId。
-  const contentReplacementRecords = entries
+  const contentReplacementRecords = entries//保留内容替换机制
     .filter(
       (entry): entry is ContentReplacementEntry =>
         entry.type === 'content-replacement' &&
@@ -114,12 +114,12 @@ async function createFork(customTitle?: string): Promise<{
     throw new Error('No messages to branch')
   }
 
-  // Build forked entries with new sessionId and preserved metadata
+  // 使用新的 sessionId 和保留的元数据构建分叉条目
   let parentUuid: UUID | null = null
   const lines: string[] = []
   const serializedMessages: SerializedMessage[] = []
 
-  for (const entry of mainConversationEntries) {
+  for (const entry of mainConversationEntries) {//把原始会话的每条消息都复制到新的分支中，更新 sessionId 并添加 forkedFrom 元数据
     // Create forked transcript entry preserving all original metadata
     const forkedEntry: TranscriptEntry = {
       ...entry,
@@ -132,7 +132,7 @@ async function createFork(customTitle?: string): Promise<{
       },
     }
 
-    // Build serialized message for LogOption
+    // 为 LogOption 构建序列化消息
     const serialized: SerializedMessage = {
       ...entry,
       sessionId: forkSessionId,
@@ -145,9 +145,9 @@ async function createFork(customTitle?: string): Promise<{
     }
   }
 
-  // Append content-replacement entry (if any) with the fork's sessionId.
+  // 使用分叉的 sessionId 附加内容替换条目（如果有）。
   // Written as a SINGLE entry (same shape as insertContentReplacement) so
-  // loadTranscriptFile's content-replacement branch picks it up.
+  // loadTranscriptFile 的内容替换分支会选择它。
   if (contentReplacementRecords.length > 0) {
     const forkedReplacementEntry: ContentReplacementEntry = {
       type: 'content-replacement',

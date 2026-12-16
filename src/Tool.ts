@@ -191,6 +191,7 @@ export type Tool<
 			tools: Tools;
 		}
 	): Promise<string>;
+	prompt?(): Promise<string>;
 	checkPermissions(
 		input: z.infer<Input>,
 		context: ToolUseContext
@@ -282,6 +283,14 @@ export type Tool<
 	renderToolUseMessage?(
 		input: Partial<z.infer<Input>>,
 		options: { theme: ThemeName; verbose: boolean; commands?: unknown[] }
+	): ReactNode;
+	renderToolUseRejectedMessage?(
+		input: z.infer<Input>,
+		options: {
+			progressMessagesForMessage: ProgressMessage<P>[];
+			tools: Tools;
+			verbose: boolean;
+		}
 	): ReactNode;
 	/**
    * Returns information about whether this tool use is a search or read operation

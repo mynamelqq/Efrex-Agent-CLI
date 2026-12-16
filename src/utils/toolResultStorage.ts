@@ -287,6 +287,11 @@ export async function enforceToolResultBudget(
  * replacementMap has its content replaced. Messages and blocks with no
  * replacements are passed through by reference.
  */
+/**
+ * Return a new Message[] where each tool_result block whose id appears in
+ * replacementMap has its content replaced. Messages and blocks with no
+ * replacements are passed through by reference.
+ */
 function replaceToolResultContents(
   messages: Message[],
   replacementMap: Map<string, string>,
@@ -297,8 +302,7 @@ function replaceToolResultContents(
     }
     const content = message.message!.content
     const needsReplace = content.some(
-      (block): block is ToolResultBlock =>
-        isToolResultBlock(block) && replacementMap.has(block.tool_use_id),
+      b => b.type === 'tool_result' && replacementMap.has(b.tool_use_id),
     )
     if (!needsReplace) return message
     return {
@@ -306,14 +310,14 @@ function replaceToolResultContents(
       message: {
         ...message.message,
         content: content.map(block => {
-          if (!isToolResultBlock(block)) return block
+          if (block.type !== 'tool_result') return block
           const replacement = replacementMap.get(block.tool_use_id)
           return replacement === undefined
             ? block
             : { ...block, content: replacement }
         }),
       },
-    } as Message
+    }
   })
 }
 

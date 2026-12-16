@@ -29,6 +29,9 @@ import { InvalidSettingsDialog } from './src/components/InvalidSettingsDialog.js
 import { getCommands } from 'src/commands.js';
 import type { Props as LauncherProps } from './src/QueryApp.js';
 import { gracefulShutdown } from 'src/utils/gracefulShutdown.js';
+import { initBundledSkills } from 'src/skills/bundled/index.js';
+import { settingsChangeDetector } from 'src/utils/settings/changeDetector.js';
+import { skillChangeDetector } from 'src/utils/skills/skillChangeDetector.js';
 
 function gracefulShutdownSync(exitCode: number): never {
 	process.exit(exitCode);
@@ -112,7 +115,7 @@ function StartupGate({
 	await init();
 	const { setup } = await import('./src/setup.js');
 	await setup(preSetupCwd);
-
+	initBundledSkills();
 	const commands = await getCommands(preSetupCwd);
 	let initialState: AppState =getDefaultAppState();
 	let initialMessages: LauncherProps['initialMessages'] = undefined;
@@ -182,7 +185,8 @@ function StartupGate({
     //       );
 	// }
 	// const getAccessToken = (): string => getClaudeAIOAuthTokens()?.accessToken ?? apiCreds?.accessToken;
-	
+	  // File change detectors deferred from init() to unblock first render
+	void skillChangeDetector.initialize();  // ← 异步启动 watcher
 
 	const launcherProps: React.ComponentProps<typeof Launcher> = {
 		initialState,
