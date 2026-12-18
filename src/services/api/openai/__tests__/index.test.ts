@@ -27,10 +27,16 @@ describe('services/api/openai/index', () => {
     assert.equal(resolveOpenAIModel('gpt-5.4'), 'gpt-5.4')
   })
 
-  test('OPENAI_MODEL overrides the selected model', () => {
-    process.env.OPENAI_MODEL = 'gpt-5.4-mini'
-
-    assert.equal(resolveOpenAIModel('gpt-4o'), 'gpt-4o')
+  test('uses MODEL only when the session has no selected model', () => {
+    const previous = process.env.MODEL
+    try {
+      process.env.MODEL = 'gpt-5.4-mini'
+      assert.equal(resolveOpenAIModel('gpt-4o'), 'gpt-4o')
+      assert.equal(resolveOpenAIModel(''), 'gpt-5.4-mini')
+    } finally {
+      if (previous === undefined) delete process.env.MODEL
+      else process.env.MODEL = previous
+    }
   })
 
   test('builds a streaming OpenAI chat completion request body', () => {

@@ -1,3 +1,4 @@
+import { copyPlanForResume } from './plans.js'
 import { feature } from 'bun:bundle'
 import type { UUID } from 'crypto'
 import { relative } from 'path'
@@ -447,6 +448,7 @@ export async function loadConversationForResume(
       const loaded = await loadMessagesFromJsonlPath(sourceJsonlFile)
       messages = loaded.messages
       sessionId = loaded.sessionId
+      if (sessionId) await copyPlanForResume(loaded, asSessionId(sessionId))
     } else if (typeof source === 'string') {//如果是会话UUID
       const targetSessionId = validateUuid(source)
       if (!targetSessionId) {
@@ -478,6 +480,7 @@ export async function loadConversationForResume(
       // Copy file history for resume
       // void copyFileHistoryForResume(log)
 
+      if (sessionId) await copyPlanForResume(log, asSessionId(sessionId))
       messages = log.messages
     }
 

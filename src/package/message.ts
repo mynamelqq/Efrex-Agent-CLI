@@ -30,6 +30,7 @@ export type BetaTool = {
   input_schema: Record<string, unknown>
   defer_loading?: boolean
 }
+export type SystemFileSnapshotMessage = Message & { type: 'system' }
 export type RenderableMessage =
   | AssistantMessage
   | UserMessage

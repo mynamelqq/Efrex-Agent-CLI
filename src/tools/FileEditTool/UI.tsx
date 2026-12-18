@@ -14,6 +14,7 @@ import { FILE_NOT_FOUND_CWD_NOTE, getDisplayPath } from 'src/utils/file.js';
 
 import type { ThemeName } from 'src/utils/theme.js';
 import type { FileEditOutput } from './types.js';
+import { isSessionPlanPath } from 'src/utils/plans.js';
 
 export function userFacingName(
   input:
@@ -29,9 +30,7 @@ export function userFacingName(
   if (!input) {
     return 'Update';
   }
-  // if (input.file_path?.startsWith(getPlansDirectory())) {
-  //   return 'Updated plan';
-  // }
+  if (isSessionPlanPath(input.file_path)) return 'Updated plan';
   // Hashline edits always modify an existing file (line-ref based)
   if (input.edits != null) {
     return 'Update';
@@ -72,9 +71,7 @@ export function renderToolUseMessage(
     return null;
   }
   // For plan files, path is already in userFacingName
-  // if (file_path.startsWith(getPlansDirectory())) {
-  //   return '';
-  // }
+  if (isSessionPlanPath(input.file_path)) return '';
   return <FilePathLink filePath={input.file_path}>{verbose ? input.file_path : getDisplayPath(input.file_path)}</FilePathLink>;
 }
 
@@ -84,7 +81,7 @@ export function renderToolResultMessage(
   { style, verbose }: { style?: 'condensed'; verbose: boolean },
 ): React.ReactNode {
   // For plan files, show /plan hint above the diff
-  const isPlanFile = false
+  const isPlanFile = isSessionPlanPath(filePath)
 
   return (
     <FileEditToolUpdatedMessage

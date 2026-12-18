@@ -401,7 +401,7 @@ function CodeBlock({
 	);
 }
 
-function wrapVisualLines(text: string, width: number): string[] {
+export function wrapVisualLines(text: string, width: number): string[] {
 	const safeWidth = Math.max(1, width);
 	const output: string[] = [];
 

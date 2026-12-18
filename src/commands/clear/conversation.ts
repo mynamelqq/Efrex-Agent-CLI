@@ -5,6 +5,7 @@
 import { feature } from 'bun:bundle'
 import { randomUUID, type UUID } from 'crypto'
 import { setCwd } from 'src/utils/shell.js'
+import { resetSessionBypass } from 'src/utils/permissions/permissionSetup.js'
 import {
   getLastMainRequestId,
   getOriginalCwd,
@@ -99,6 +100,7 @@ export async function clearConversation({
 
       return {
         ...prev,
+        toolPermissionContext: resetSessionBypass(prev.toolPermissionContext),
         // Clear standalone agent context (name/color set by /rename, /color)
         // so the new session doesn't display the old session's identity badge
         standaloneAgentContext: undefined,

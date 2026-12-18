@@ -374,6 +374,8 @@ export function regenerateSessionId(
   // accumulate stale keys. Callers that need to carry the slug across
   // (REPL.tsx clearContext) read it before calling clearConversation.
   STATE.planSlugCache.delete(STATE.sessionId)
+  STATE.needsPlanModeExitAttachment = false
+  STATE.hasExitedPlanMode = false
   // Regenerated sessions live in the current project: reset projectDir to
   // null so getTranscriptPath() derives from originalCwd.
   STATE.sessionId = randomUUID() as SessionId
@@ -461,11 +463,44 @@ export function setCachedEfrexMdContent(content: string | null): void {
 export function getUserType(): string {
   return process.env.USER_TYPE || 'external'
 }
+export function getPlanSlugCache(): Map<string, string> {
+  return STATE.planSlugCache
+}
 
+export function setPlanSlugCacheEntry(sessionId: string, slug: string): void {
+  if (STATE.planSlugCache.size >= 50) {
+    const firstKey = STATE.planSlugCache.keys().next().value
+    if (firstKey !== undefined) {
+      STATE.planSlugCache.delete(firstKey)
+    }
+  }
+  STATE.planSlugCache.set(sessionId, slug)
+}
 export function getEntrypoint(): string | undefined {
   return process.env.ENTRYPOINT
 }
+export function consumePlanModeExit(): boolean {
+  const pending = STATE.needsPlanModeExitAttachment
+  STATE.needsPlanModeExitAttachment = false
+  return pending
+}
 
+export function handlePlanModeTransition(
+  fromMode: string,
+  toMode: string,
+): void {
+  // 如果切换到计划模式，请清除任何挂起的退出附件
+  // 这可以防止用户快速切换时同时发送 plan_mode 和 plan_mode_exit
+  if (toMode === 'plan' && fromMode !== 'plan') {
+    STATE.needsPlanModeExitAttachment = false
+  }
+
+  // 如果切换出计划模式，则触发 plan_mode_exit 附件
+  if (fromMode === 'plan' && toMode !== 'plan') {
+    STATE.hasExitedPlanMode = true
+    STATE.needsPlanModeExitAttachment = true
+  }
+}
 /**
  * Atomically switch the active session. `sessionId` and `sessionProjectDir`
  * always change together — there is no separate setter for either, so they
@@ -486,6 +521,8 @@ export function switchSession(
   // across repeated /resume. Only the current session's slug is ever read
   // (plans.ts getPlanSlug defaults to getSessionId()).
   STATE.planSlugCache.delete(STATE.sessionId)
+  STATE.needsPlanModeExitAttachment = false
+  STATE.hasExitedPlanMode = false
   STATE.sessionId = sessionId
   STATE.sessionProjectDir = projectDir
   // sessionSwitched.emit(sessionId)

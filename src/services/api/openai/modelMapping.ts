@@ -34,10 +34,7 @@ const OPENAI_PREFIX_MODELS_TO_KEEP = new Set([
 ])
 
 export function resolveOpenAIModel(model: string): string {
-  const override = process.env.MODEL?.trim()
-  if (override) return normalizeOpenAIModelName(override)
-
-  return normalizeOpenAIModelName(model)
+  return normalizeOpenAIModelName(model.trim() || process.env.MODEL?.trim() || '')
 }
 
 export function normalizeOpenAIModelName(model: string): string {

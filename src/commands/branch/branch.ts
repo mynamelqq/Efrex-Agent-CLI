@@ -1,3 +1,6 @@
+import { getPlanSlugCache } from '../../bootstrap/state.js'
+import { asSessionId } from '../../types/ids.js'
+import { copyPlanForFork } from '../../utils/plans.js'
 import { randomUUID, type UUID } from 'crypto'
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { getOriginalCwd, getSessionId } from '../../bootstrap/state.js'
@@ -119,10 +122,13 @@ async function createFork(customTitle?: string): Promise<{
   const lines: string[] = []
   const serializedMessages: SerializedMessage[] = []
 
+  await copyPlanForFork({ messages: mainConversationEntries }, asSessionId(forkSessionId))
+  const slug = getPlanSlugCache().get(forkSessionId)
   for (const entry of mainConversationEntries) {//把原始会话的每条消息都复制到新的分支中，更新 sessionId 并添加 forkedFrom 元数据
     // Create forked transcript entry preserving all original metadata
     const forkedEntry: TranscriptEntry = {
       ...entry,
+      slug,
       sessionId: forkSessionId,
       parentUuid,
       isSidechain: false,
@@ -135,6 +141,7 @@ async function createFork(customTitle?: string): Promise<{
     // 为 LogOption 构建序列化消息
     const serialized: SerializedMessage = {
       ...entry,
+      slug,
       sessionId: forkSessionId,
     }
 

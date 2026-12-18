@@ -288,15 +288,15 @@ export function getContextWindowForModel(
 
   // ── Meta Llama ────────────────────────────────────────────────────
   if (m.includes('llama-4') || m.includes('llama4')) return 10_000_000
-  if (m.includes('llama')) return 128_000
+  if (m.includes('llama')) return 228_000
 
   // ── DeepSeek ──────────────────────────────────────────────────────
   if (m.includes('deepseek')) return 1_000_000
 
   // ── Chinese model families ───────────────────────────────────────
   if (modelMatchesFamily(m, 'qwen')) return 500_000
-  if (modelMatchesFamily(m, 'glm')) return 128_000
-  if (modelMatchesFamily(m, 'doubao')) return 128_000
+  if (modelMatchesFamily(m, 'glm')) return 228_000
+  if (modelMatchesFamily(m, 'doubao')) return 228_000
   if (modelMatchesFamily(m, 'moonshot') || modelMatchesFamily(m, 'kimi')) return 128_000
   if (modelMatchesFamily(m, 'hunyuan')) return 256_000
   if (
@@ -306,7 +306,7 @@ export function getContextWindowForModel(
     modelMatchesFamily(m, 'minimax') ||
     modelMatchesFamily(m, 'yi') ||
     modelMatchesFamily(m, 'step')
-  ) return 128_000
+  ) return 228_000
 
   return MODEL_CONTEXT_WINDOW_DEFAULT
 }

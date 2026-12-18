@@ -1,5 +1,4 @@
 import type { ToolPermissionContext } from '../../Tool.js'
-import { logForDebugging } from '../debug.js'
 import type { PermissionMode } from './PermissionMode.js'
 import { transitionPermissionMode } from './permissionSetup.js'
 
@@ -7,7 +6,7 @@ import { transitionPermissionMode } from './permissionSetup.js'
  * Determines the next permission mode when cycling through modes with Shift+Tab.
  *
  * Unified cycle for all users (no USER_TYPE distinction):
- *   default → acceptEdits → plan → auto → bypassPermissions → default
+ *   default → acceptEdits → plan → optional bypassPermissions → default
  */
 export function getNextPermissionMode(
   toolPermissionContext: ToolPermissionContext,
@@ -15,27 +14,15 @@ export function getNextPermissionMode(
 ): PermissionMode {
   switch (toolPermissionContext.mode) {
     case 'default':
-      return 'plan'
-
-    case 'acceptEdits':
-      return 'bypassPermissions'
-
-    case 'plan':
       return 'acceptEdits'
-
-    // case 'auto':
-    //   if (toolPermissionContext.isBypassPermissionsModeAvailable) {
-    //     return 'bypassPermissions'
-    //   }
-    //   return 'default'
-
+    case 'acceptEdits':
+      return 'plan'
+    case 'plan':
+      // This CLI has no automatic permission classifier.
+      return toolPermissionContext.isBypassPermissionsModeAvailable
+        ? 'bypassPermissions'
+        : 'default'
     case 'bypassPermissions':
-      return 'default'
-
-    // case 'dontAsk':
-    //   // Not exposed in UI cycle yet, but return default if somehow reached
-    //   return 'default'
-
     default:
       // Covers any future modes — always fall back to default
       return 'default'

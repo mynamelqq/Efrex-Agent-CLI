@@ -41,7 +41,7 @@ import memoize from 'lodash/memoize'
 import { dirname, join } from 'path'
 import { parseJSONL } from './json.js'
 
-import { getOriginalCwd, getSessionId } from '../bootstrap/state.js'
+import { getOriginalCwd, getSessionId, getPlanSlugCache } from '../bootstrap/state.js'
 import { getEfrexConfigHomeDir } from './envUtils.js'
 import { AgentId, SessionId } from 'src/types/ids.js'
 import { getWorktreePaths } from './getWorktreePaths.js'
@@ -507,7 +507,7 @@ class Project {
 
       // Get slug if one exists for this session (used for plan files, etc.)
       const sessionId = getSessionId()
-      const slug =null
+      const slug = getPlanSlugCache().get(sessionId)
 
       for (const message of messages) {
         const isCompactBoundary = isCompactBoundaryMessage(message)
@@ -548,7 +548,7 @@ class Project {
           timestamp: new Date().toISOString(),
           version: VERSION,
           gitBranch,
-
+          slug,
         }
         await this.appendEntry(transcriptMessage)
         if (isChainParticipant(message)) {

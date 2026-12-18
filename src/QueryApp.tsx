@@ -1,3 +1,5 @@
+import { copyPlanForResume } from './utils/plans.js';
+import { isPlanTool } from './utils/permissions/planMode.js';
 import React, {
 	useCallback,
 	useEffect,
@@ -22,7 +24,6 @@ import { dirname } from 'path';
 import { ResumeEntrypoint } from './types/command.js';
 import { FileHistoryState } from './utils/fileHistory.js';
 import {
-	isCompactBoundaryMessage,
 	isSyntheticMessage,
 	INTERRUPT_MESSAGE,
 	INTERRUPT_MESSAGE_FOR_TOOL_USE,
@@ -40,6 +41,7 @@ import { Box, Text, useApp, useInput, useWindowSize } from './ink.js';
 import { getTerminalFocused } from './ink/terminal-focus-state.js';
 import {
 	getOriginalCwd,
+	getSessionId,
 	resetCostState,
 	switchSession
 } from './bootstrap/state.js';
@@ -114,6 +116,7 @@ import type { QueuedCommand } from './types/textInputTypes.js';
 import { PromptInputQueuedCommands } from './components/PromptInput/PromptInputQueuedCommands.js';
 import { isFullscreenEnvEnabled } from './utils/fullscreen.js';
 import { cyclePermissionMode } from './utils/permissions/getNextPermissionMode.js';
+import { resetSessionBypass } from './utils/permissions/permissionSetup.js';
 import { getPermissionModeConfig } from './utils/permissions/PermissionMode.js';
 import {
 	PermissionRequest,
@@ -1066,7 +1069,7 @@ function getAssistantToolUseViewportMessages(
 			}
 			// AskUserQuestion is rendered as its own interactive card below.  A
 			// separate tool-call row would expose an internal implementation name.
-			if (toolName === 'AskUserQuestion') {
+			if (isInteractivePrompt(toolName)) {
 				return null;
 			}
 			const tool = findToolByName(tools, toolName);
@@ -1198,7 +1201,7 @@ function getAssistantViewportMessagesInContentOrder(
 			if (isTaskToolName(toolName)) {
 				return null;
 			}
-			if (toolName === 'AskUserQuestion') {
+			if (isInteractivePrompt(toolName)) {
 				return null;
 			}
 			const tool = findToolByName(tools, toolName);
@@ -1235,6 +1238,14 @@ function getAssistantViewportMessagesInContentOrder(
 			};
 		})
 		.filter((value): value is ViewportMessage => value !== null);
+}
+
+function isInteractivePrompt(name: string): boolean {
+	return name === 'AskUserQuestion' || isPlanPrompt(name);
+}
+
+function isPlanPrompt(name: string): boolean {
+	return name === 'EnterPlanMode' || name === 'ExitPlanMode';
 }
 
 function updateAssistantToolUseViewportMessage(
@@ -2133,12 +2144,21 @@ function messageToViewport(
 			}
 
 			if (toolResultBlock?.isError) {
-				const renderedContent = renderToolErrorContent(
-					tool,
-					toolResultBlock.content,
-					tools,
-					verbose
-				);
+				const declinedPlan = tool && isPlanPrompt(tool.name) &&
+					typeof message.toolUseResult === 'string' &&
+					message.toolUseResult.startsWith('User declined');
+				const renderedContent = declinedPlan
+					? tool.renderToolUseRejectedMessage?.({}, {
+							progressMessagesForMessage: [],
+							tools,
+							verbose
+						})
+					: renderToolErrorContent(
+							tool,
+							toolResultBlock.content,
+							tools,
+							verbose
+						);
 
 				if (renderedContent) {
 					return {
@@ -2235,7 +2255,7 @@ function messageToViewport(
 						if (isTaskToolName(toolName)) {
 							return null;
 						}
-						if (toolName === 'AskUserQuestion') {
+						if (isInteractivePrompt(toolName)) {
 							return null;
 						}
 						const tool = findToolByName(tools, toolName);
@@ -2823,9 +2843,6 @@ export default function QueryApp({
 				// Deserialize messages to properly clean up the conversation
 				// This filters unresolved tool uses and adds a synthetic assistant message if needed
 				const messages = deserializeMessages(log.messages);
-				// For forks, generate a new plan slug and copy the plan content so the
-				// original and forked sessions don't clobber each other's plan files.
-				// For regular resumes, reuse the original session's plan slug.
 
 				// Restore file history and attribution state from the resumed conversation
 				restoreSessionStateFromLog(log, setAppState);
@@ -2862,10 +2879,17 @@ export default function QueryApp({
 				// Switch session (id + project dir atomically). fullPath may point to
 				// a different project (cross-worktree, /branch); null derives from
 				// current originalCwd.
+				if (asSessionId(sessionId) !== getSessionId()) {
+					setAppState(prev => ({
+						...prev,
+						toolPermissionContext: resetSessionBypass(prev.toolPermissionContext)
+					}));
+				}
 				switchSession(
 					asSessionId(sessionId),
 					log.fullPath ? dirname(log.fullPath) : null
 				);
+				await copyPlanForResume(log, asSessionId(sessionId));
 				// Rename asciicast recording to match the resumed session ID
 				// const { renameRecordingForSession } = await import('../utils/asciicast.js');
 				// await renameRecordingForSession();
@@ -2917,36 +2941,24 @@ export default function QueryApp({
 			toolPermissionContext
 		);
 
-		// Set the mode via setAppState directly because setToolPermissionContext
-		// intentionally preserves the existing mode (to prevent coordinator mode
-		// corruption from workers). Then call setToolPermissionContext to trigger
-		// recheck of queued permission prompts.
-		setAppState(prev => ({
-			...prev,
-			toolPermissionContext: {
-				...preparedContext,
-				mode: nextMode
-			}
-		}));
 		setToolPermissionContext({
 			...preparedContext,
 			mode: nextMode
 		});
-	}, [setAppState, setToolPermissionContext, toolPermissionContext]);
+	}, [setToolPermissionContext, toolPermissionContext]);
 	const activeToolUseConfirm = toolUseConfirmQueue[0];
 	const shiftToolUseConfirmQueue = useCallback(() => {
 		setToolUseConfirmQueue(([, ...tail]) => tail);
 	}, []);
 	const trustPermissionSession = useCallback((currentToolUseID: string) => {
 		const queue = toolUseConfirmQueueRef.current;
+		const needsResponse = (item: ToolUseConfirm) =>
+			item.toolUseID === currentToolUseID ||
+			item.tool.requiresUserInteraction?.();
 		for (const item of queue) {
-			if (item.toolUseID !== currentToolUseID) {
-				item.onAllow(item.input, []);
-			}
+			if (!needsResponse(item)) item.onAllow(item.input, []);
 		}
-		setToolUseConfirmQueue(
-			queue.filter(item => item.toolUseID === currentToolUseID)
-		);
+		setToolUseConfirmQueue(queue.filter(needsResponse));
 	}, []);
 	const handlePermissionReject = useCallback(() => undefined, []);
 
@@ -3255,13 +3267,9 @@ export default function QueryApp({
 					if (isUserAbortApiError) {
 						return;
 					}
-					if (isCompactBoundaryMessage(newMessage)) {
-						setCompletedTurnFooters([]);
-						setConversationId(randomUUID());
-						setMessages(() => [newMessage]);
-					} else {
-						setMessages(prev => [...prev, newMessage]);
-					}
+					// Keep scrollback intact. query() slices the model context at
+					// the latest compact boundary on each turn.
+					setMessages(prev => [...prev, newMessage]);
 					if (newMessage.type === 'assistant') {
 						setApiRetryUiState({
 							active: false,
@@ -3333,7 +3341,9 @@ export default function QueryApp({
 					state.toolPermissionContext.mode
 				);
 
-				return merged;
+				return state.toolPermissionContext.mode === 'plan'
+					? merged.filter(tool => isPlanTool(tool.name))
+					: merged.filter(tool => tool.name !== 'ExitPlanMode');
 			};
 			return {
 				abortController,
@@ -4233,6 +4243,14 @@ export default function QueryApp({
 			verbose={false}
 			workerBadge={undefined}
 			currentMessageCount={messages.length}
+			planResultReady={
+				isPlanPrompt(activeToolUseConfirm.tool.name) &&
+				(!loading || messages.some(message =>
+					message.type === 'user' && getToolResultBlocks(message).some(
+						({ block }) => block.tool_use_id === activeToolUseConfirm.toolUseID
+					)
+				))
+			}
 		/>
 	) : null;
 	const bottomContent = (

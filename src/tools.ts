@@ -1,3 +1,5 @@
+import { EnterPlanModeTool } from './tools/EnterPlanModeTool/EnterPlanModeTool.js'
+import { ExitPlanModeV2Tool } from './tools/ExitPlanModeTool/ExitPlanModeV2Tool.js'
 // Type for any schema that outputs an object with string keys
 import { GlobTool } from './tools/GlobTool/GlobTool'
 import { Tool, ToolPermissionContext, Tools } from './Tool'
@@ -23,14 +25,15 @@ export function getAllBaseTools():Tools{
         GlobTool,GrepTool,
         FileEditTool,
         SkillTool,
-        // FileReadTool,
-      // AskUserQuestionTool,
+        FileReadTool,
+        FileWriteTool,
+        AskUserQuestionTool,
+        EnterPlanModeTool,
+        ExitPlanModeV2Tool,
       ...(isTodoV2Enabled()
       ? [TaskCreateTool, TaskGetTool, TaskUpdateTool, TaskListTool]
       : []),
-      
-        // FileWriteTool
-    ]//GlobTool,GrepTool,FileReadTool,FileEditTool,BashTool,,WebSearchTool,FileWriteTool
+    ]
 }
 export type ShellProgress = any
 export type BashProgress = any

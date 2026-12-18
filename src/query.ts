@@ -1,3 +1,5 @@
+import { getPlanModeAttachments } from './utils/attachments.js'
+import { getAnthropicModel } from './utils/anthropicConfig.js'
 ﻿import type { ToolUseContext } from './Tool.js'
 import type { Terminal } from 'src/query/transitions.js'
 import { normalizeMessagesForAPI, prependUserContext,appendSystemContext} from './utils/api.js'
@@ -291,21 +293,13 @@ async function* queryLoop(
     const toolUseBlocks: ToolUseBlock[] = []
     let needsFollowUp = false
 
-    const model =
-      toolUseContext.options.mainLoopModel || fallbackModel 
+    const model = toolUseContext.options.mainLoopModel || fallbackModel || getAnthropicModel()
 
     const fullSystemPrompt = asSystemPrompt(appendSystemContext(params.systemPrompt, params.systemContext),)
 
-    const useStreamingToolExecution = config.gates.streamingToolExecution
-    const streamingToolExecutor = useStreamingToolExecution
-      ? new StreamingToolExecutor(toolUseContext.options.tools, toolUseContext,canUseTool)
-      : null
-    
-   
 // 预测自动压缩：评估本次增长是否会超出上下文窗口范围。直接使用有效上下文窗口（不使用自动压缩缓冲区）来进行判断，
 // 以避免因调用已减去了缓冲区大小的 getAutoCompactThreshold 方法而导致重复预留资源。
     if (!compactionResult && isAutoCompactEnabled()) {
-      const model = toolUseContext.options.mainLoopModel
       const currentTokens =tokenCountWithEstimation(messagesForQuery)
       const estimatedGrowth = estimateMaxTurnGrowth(model)
       const predictiveThreshold =getEffectiveContextWindowSize(model) - estimatedGrowth
@@ -327,6 +321,8 @@ async function* queryLoop(
           messagesForQuery = buildPostCompactMessages(
             predictiveResult.compactionResult,
           )
+          toolUseContext = { ...toolUseContext, messages: messagesForQuery }
+          yield* messagesForQuery
           tracking = tracking
             ? {
                 ...tracking,
@@ -337,11 +333,17 @@ async function* queryLoop(
         }
       }
     }
+    const streamingToolExecutor = config.gates.streamingToolExecution
+      ? new StreamingToolExecutor(toolUseContext.options.tools, toolUseContext, canUseTool)
+      : null
     try {
       const appState = toolUseContext.getAppState()
 
       for await (const message of queryModelWithStreamingImpl({
-        messages:prependUserContext(messagesForQuery, userContext),//userContext不作为上下文 而是每次请求前附加
+        messages: prependUserContext([
+          ...messagesForQuery,
+          ...getPlanModeAttachments(toolUseContext).map(createAttachmentMessage),
+        ], userContext),//userContext不作为上下文 而是每次请求前附加
         systemPrompt: fullSystemPrompt,
         thinkingConfig: toolUseContext.options.thinkingConfig,
         tools: toolUseContext.options.tools,
@@ -351,7 +353,7 @@ async function* queryLoop(
             const appState = toolUseContext.getAppState()
             return appState.toolPermissionContext
           },
-          model:"gpt-4o-mini",
+          model,
           toolChoice: undefined,
           mcpTools: appState.mcp.tools,
           hasPendingMcpServers: appState.mcp.clients.some(
@@ -584,7 +586,7 @@ async function* queryLoop(
 
     const toolUpdates = streamingToolExecutor
       ? streamingToolExecutor.getRemainingResults()
-      : runTools(toolUseBlocks, assistantMessages, toolUseContext)//流式执行器存在，走 StreamingToolExecutor；否则回退到传统的 runTools 批处理执行器。
+      : runTools(toolUseBlocks, assistantMessages, toolUseContext, canUseTool)//流式执行器存在，走 StreamingToolExecutor；否则回退到传统的 runTools 批处理执行器。
 
     for await (const update of toolUpdates) {
       if (update.message) {

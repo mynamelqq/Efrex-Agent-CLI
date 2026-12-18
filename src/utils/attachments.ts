@@ -1,3 +1,6 @@
+import { existsSync } from 'fs'
+import { consumePlanModeExit } from '../bootstrap/state.js'
+import { getPlanFilePath } from './plans.js'
 import { Message } from "execa"
 import { IDESelection } from "src/hooks/useIdeSelection"
 import { AttachmentMessage } from "src/package/message"
@@ -372,10 +375,22 @@ export type AgentMentionAttachment = {
 }
 
 
-/**
- * This is janky
- * TODO: Generate attachments when we create messages
- */
+// Evaluated at every model turn, including tool follow-ups and /plan <task>.
+export function getPlanModeAttachments(context: ToolUseContext): Attachment[] {
+  const planning = context.getAppState().toolPermissionContext.mode === 'plan'
+  if (!planning && (context.agentId || !consumePlanModeExit())) return []
+  const planFilePath = getPlanFilePath(context.agentId)
+  const planExists = existsSync(planFilePath)
+  if (!planning) return [{ type: 'plan_mode_exit', planFilePath, planExists }]
+  return [{
+    type: 'plan_mode',
+    reminderType: 'full',
+    planFilePath,
+    planExists,
+    isSubAgent: !!context.agentId,
+  }]
+}
+
 export async function getAttachments(
   input: string | null,
   toolUseContext: ToolUseContext,

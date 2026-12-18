@@ -8,11 +8,10 @@ import type { ToolResultBlockParam }from "src/package/message.js"
 import { FilePathLink } from 'src/components/FilePathLink';
 import { MessageResponse } from 'src/components/MessageResponse.js';
 import { formatFileSize } from 'src/utils/format.js';
+import { isSessionPlanPath } from 'src/utils/plans.js';
 
 export function userFacingName(input: Partial<Input> | undefined): string {
-  // if (input?.file_path?.startsWith(getPlansDirectory())) {
-  //   return 'Reading Plan';
-  // }
+  if (isSessionPlanPath(input?.file_path)) return 'Reading plan';
   // if (input?.file_path && getAgentOutputTaskId(input.file_path)) {
   //   return 'Read agent output';
   // }

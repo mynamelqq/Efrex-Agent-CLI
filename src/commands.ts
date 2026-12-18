@@ -1,3 +1,4 @@
+import plan from './commands/plan/index.js';
 import model from './commands/model/index.js';
 import effort from './commands/effort/index.js';
 import { memoize } from 'lodash';
@@ -30,6 +31,7 @@ import {
 import { getBundledSkills } from './skills/bundledSkills.js';
 export const COMMANDS = memoize((): Command[] => [
   model,
+  plan,
   effort,
   theme,
   clear,

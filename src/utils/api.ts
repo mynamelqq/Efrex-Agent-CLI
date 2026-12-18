@@ -46,7 +46,6 @@ import type { z } from 'zod/v4'
 import { toJSONSchema } from 'zod/v4'
 import { logAntError, logForDebugging } from './debug.js'
 import { getToolSchemaCache } from './toolSchemaCache.js'
-import { last } from 'lodash'
 import { Attachment } from './attachments.js'
 
 
@@ -174,11 +173,9 @@ export function normalizeMessagesForAPI(
           uuid: message.uuid,
           timestamp: message.timestamp as string,
         })
-        const lastMessage = last(result)
-        if (lastMessage?.type === 'user') {
-          result[result.length - 1] = mergeUserMessages(lastMessage, userMsg)
-        }
-        result.push(userMsg)
+        pushUserMessage(result, userMsg)
+        assistantMessageIndexesById = new Map()
+        continue
     }
     else if (message.type === 'user') {
       pushUserMessage(result, message as UserMessage)
@@ -187,8 +184,9 @@ export function normalizeMessagesForAPI(
     }
     else if(message.type=='attachment'){
       const rawAttachmentMessage = normalizeAttachmentForAPI(message.attachment as Attachment)//核心函数
-      const attachmentMessage=rawAttachmentMessage
-      result.push(...attachmentMessage)
+      for (const reminder of rawAttachmentMessage) pushUserMessage(result, reminder)
+      assistantMessageIndexesById = new Map()
+      continue
     }
     // Keep normal assistant turns in API context. Only synthetic API error
     // placeholders should be stripped, otherwise tool_use blocks disappear
@@ -550,6 +548,24 @@ export function normalizeAttachmentForAPI(
 ): UserMessage[] {
   switch (attachment.type) {
 
+    case 'plan_mode':
+    case 'plan_mode_reentry':
+    case 'plan_mode_exit': {
+      const path = attachment.planFilePath
+      const content = attachment.type === 'plan_mode_exit'
+        ? 'You have exited plan mode. Follow the user’s latest instructions.' +
+          (attachment.planExists ? ' Refer to the plan at ' + path : '')
+        : [
+            'Plan mode is active. Explore with Glob, Grep and Read. Do not implement changes yet.',
+            'The only file you may write or edit is ' + path,
+            attachment.type === 'plan_mode' && !attachment.planExists
+              ? 'Create the plan with Write.'
+              : 'Read the existing plan first. Update it for the current request.',
+            'Include relevant paths, implementation steps and verification. Use AskUserQuestion for clarification.',
+            'When ready, call ExitPlanMode to present the saved plan for approval.',
+          ].join('\n')
+      return wrapMessagesInSystemReminder([createUserMessage({ content, isMeta: true })])
+    }
     case 'selected_lines_in_ide': {
       const maxSelectionLength = 2000
       const content =

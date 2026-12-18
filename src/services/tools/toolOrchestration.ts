@@ -120,6 +120,7 @@ export async function* runTools(
   toolUseMessages: ToolUseBlock[],
   assistantMessages: AssistantMessage[],
   toolUseContext: ToolUseContext,
+  canUseTool: CanUseToolFn,
 ): AsyncGenerator<MessageUpdate, void> {
   let currentContext = toolUseContext
 
@@ -137,6 +138,7 @@ export async function* runTools(
         blocks,
         assistantMessages,
         currentContext,
+        canUseTool,
       )) {
         if (update.contextModifier) {
           const { toolUseID, modifyContext } = update.contextModifier
@@ -170,6 +172,7 @@ export async function* runTools(
       blocks,
       assistantMessages,
       currentContext,
+      canUseTool,
     )) {
       currentContext = update.newContext
       yield update

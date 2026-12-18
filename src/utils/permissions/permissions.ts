@@ -1,3 +1,5 @@
+import { transitionPermissionMode } from './permissionSetup.js'
+import { isPlanTool, isPlanFile } from './planMode.js'
 
 import { APIUserAbortError } from '@anthropic-ai/sdk'
 import type { CanUseToolFn } from '../../hooks/useCanUseTool.js'
@@ -90,7 +92,7 @@ export function applyPermissionUpdate(
         `Applying permission update: Setting mode to '${update.mode}'`,
       )
       return {
-        ...context,
+        ...transitionPermissionMode(context.mode, update.mode, context),
         mode: update.mode,
       }
 
@@ -423,6 +425,17 @@ async function hasPermissionsToUseToolInner(
     }
   }
 
+  // Check before ask/allow rules, including sessions with bypass available.
+  if (appState.toolPermissionContext.mode === 'plan' &&
+      (!isPlanTool(tool.name) ||
+       (['Write', 'Edit'].includes(tool.name) && !isPlanFile(input.file_path, context.agentId)))) {
+    return {
+      behavior: 'deny',
+      decisionReason: { type: 'mode', mode: 'plan' },
+      message: 'Plan mode only permits exploration and editing your plan file. Request approval with ExitPlanMode before implementing.',
+    }
+  }
+
   // 1b. Check if the entire tool should always ask for permission之前决策询问过的命令
   const askRule = getAskRuleForTool(appState.toolPermissionContext, tool)
   if (askRule) {
@@ -492,15 +505,13 @@ async function hasPermissionsToUseToolInner(
 //   // 2a. Check if mode allows the tool to run
 //   // IMPORTANT: Call getAppState() to get the latest value
   appState = context.getAppState()
-//   // Check if permissions should be bypassed:
-//   // - Direct bypassPermissions mode
-//   // - Plan mode when the user originally started with bypass mode (isBypassPermissionsModeAvailable)
-  const shouldBypassPermissions =
-    appState.toolPermissionContext.mode === 'bypassPermissions' ||
-    (appState.toolPermissionContext.mode === 'plan' &&
-      appState.toolPermissionContext.isBypassPermissionsModeAvailable)
-  if (shouldBypassPermissions) {
-    return {//bypassPermissions到这里直接允许,plan和isBypassPermissionsModeAvailable
+  if (appState.toolPermissionContext.mode === 'plan' &&
+      ['Read', 'Write', 'Edit'].includes(tool.name) &&
+      isPlanFile(input.file_path, context.agentId)) {
+    return { behavior: 'allow', updatedInput: input, decisionReason: { type: 'mode', mode: 'plan' } }
+  }
+  if (appState.toolPermissionContext.mode === 'bypassPermissions') {
+    return {
       behavior: 'allow',
       updatedInput: getUpdatedInputOrFallback(toolPermissionResult, input),
       decisionReason: {

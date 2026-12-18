@@ -1,3 +1,4 @@
+import { PlanModePermissionRequest } from './PlanModePermissionRequest.js';
 import type { AnyObject, Tool, ToolUseContext } from '../../Tool.js';
 import type { AssistantMessage } from 'src/package/message.js';
 import type { ContentBlockParam } from '@anthropic-ai/sdk/resources/messages.mjs';
@@ -28,6 +29,7 @@ export type PermissionRequestProps<Input extends AnyObject = AnyObject> = {
 	verbose: boolean;
 	workerBadge?: unknown;
 	currentMessageCount?: number;
+	planResultReady?: boolean;
 };
 
 export type ToolUseConfirm<Input extends AnyObject = AnyObject> = {
@@ -511,8 +513,24 @@ export function PermissionRequest({
 	onDone,
 	onReject,
 	currentMessageCount,
-	onTrustSession
+	onTrustSession,
+	planResultReady
 }: PermissionRequestProps): React.ReactNode {
+	if (
+		toolUseConfirm.tool.name === 'EnterPlanMode' ||
+		toolUseConfirm.tool.name === 'ExitPlanMode'
+	) {
+		return (
+			<PlanModePermissionRequest
+				toolUseConfirm={toolUseConfirm}
+				toolUseContext={toolUseContext}
+				onDone={onDone}
+				onReject={onReject}
+				planResultReady={planResultReady}
+				verbose={false}
+			/>
+		);
+	}
 	if (toolUseConfirm.tool.name === 'Bash') {
 		return (
 			<BashPermissionRequest

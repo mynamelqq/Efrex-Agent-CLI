@@ -46,6 +46,10 @@ mock.module('src/utils/tokens.js', () => tokensModule)
 mock.module('src/utils/tokens.ts', () => tokensModule)
 mock.module('src/utils/tokens', () => tokensModule)
 
+mock.module('../../api/efrex.js', () => ({
+	getMaxOutputTokensForModel: () => 100,
+}))
+
 mock.module('src/context.js', () => ({
 	getContextWindowForModel: () => 1_000,
 	getModelMaxOutputTokens: () => ({ default: 100 }),
@@ -77,7 +81,8 @@ const errorsModule = {
 	hasExactErrorMessage: (error: unknown, message: string) =>
 		error instanceof Error && error.message === message,
 	isAbortError: (error: unknown) => error instanceof Error && error.name === 'AbortError',
-	isENOENT: (error: unknown) => false,
+	isENOENT: (error: unknown) =>
+		error instanceof Error && 'code' in error && error.code === 'ENOENT',
 	toError: (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
 }
 
@@ -97,13 +102,13 @@ const debugModule = {
 	},
 }
 
-mock.module('../../utils/log.js', () => logModule)
-mock.module('../../utils/log.ts', () => logModule)
-mock.module('../../utils/log', () => logModule)
+mock.module('../../../utils/log.js', () => logModule)
+mock.module('../../../utils/log.ts', () => logModule)
+mock.module('../../../utils/log', () => logModule)
 
-mock.module('../../utils/debug.js', () => debugModule)
-mock.module('../../utils/debug.ts', () => debugModule)
-mock.module('../../utils/debug', () => debugModule)
+mock.module('../../../utils/debug.js', () => debugModule)
+mock.module('../../../utils/debug.ts', () => debugModule)
+mock.module('../../../utils/debug', () => debugModule)
 
 const compactModule = {
 	compactConversation: async (...args: unknown[]) => {
@@ -154,6 +159,7 @@ describe('services/compact/autoCompactIfNeeded', () => {
 		const result = await autoCompactIfNeeded(
 			makeMessages(),
 			makeToolUseContext(),
+			makeCacheSafeParams(),
 		)
 
 		assert.deepEqual(result, { wasCompacted: false })
@@ -164,6 +170,7 @@ describe('services/compact/autoCompactIfNeeded', () => {
 		const result = await autoCompactIfNeeded(
 			makeMessages(),
 			makeToolUseContext('claude-sonnet-4-6'),
+			makeCacheSafeParams(),
 			'chat',
 			{
 				compacted: true,
@@ -200,6 +207,7 @@ describe('services/compact/autoCompactIfNeeded', () => {
 		const result = await autoCompactIfNeeded(
 			makeMessages(),
 			makeToolUseContext(),
+			makeCacheSafeParams(),
 			undefined,
 			{ compacted: false, turnCounter: 0, turnId: 'turn-0', consecutiveFailures: 2 },
 		)
@@ -213,6 +221,7 @@ describe('services/compact/autoCompactIfNeeded', () => {
 		const result = await autoCompactIfNeeded(
 			makeMessages(),
 			makeToolUseContext(),
+			makeCacheSafeParams(),
 			undefined,
 			{ compacted: false, turnCounter: 0, turnId: 'turn-0', consecutiveFailures: 3 },
 		)
@@ -221,6 +230,16 @@ describe('services/compact/autoCompactIfNeeded', () => {
 		assert.equal(mockState.compactConversationCalls, 0)
 	})
 })
+
+function makeCacheSafeParams() {
+	return {
+		systemPrompt: [] as unknown as import('src/prompt.js').SystemPrompt,
+		userContext: {},
+		systemContext: {},
+		toolUseContext: makeToolUseContext(),
+		forkContextMessages: makeMessages(),
+	}
+}
 
 function makeMessages() {
 	return [

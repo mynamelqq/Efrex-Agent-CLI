@@ -14,7 +14,7 @@ import type { ToolProgressData } from 'src/Tool.js';
 import type { ProgressMessage } from 'src/package/message';
 import { getCwd } from 'src/utils/cwd.js';
 import { getDisplayPath } from 'src/utils/file.js';
-// import { getPlansDirectory } from 'src/utils/plans.js';
+import { isSessionPlanPath } from 'src/utils/plans.js';
 import type { Output } from './FileWriteTool.js';
 import { useWindowSize } from 'src/ink.js';
 
@@ -90,9 +90,7 @@ function FileWriteToolCreatedMessage({
 export function userFacingName(
 	input: Partial<{ file_path: string; content: string }> | undefined
 ): string {
-	// if (input?.file_path?.startsWith(getPlansDirectory())) {
-	//   return 'Updated plan';
-	// }
+	if (isSessionPlanPath(input?.file_path)) return 'Updated plan';
 	return 'Write';
 }
 
@@ -129,9 +127,7 @@ export function renderToolUseMessage(
 		return null;
 	}
 	// For plan files, path is already in userFacingName
-	// if (input.file_path.startsWith(getPlansDirectory())) {
-	//   return '';
-	// }
+	if (isSessionPlanPath(input.file_path)) return '';
 	return (
 		<FilePathLink filePath={input.file_path}>
 			{verbose ? input.file_path : getDisplayPath(input.file_path)}
@@ -178,7 +174,7 @@ export function renderToolResultMessage(
 ): React.ReactNode {
 	switch (type) {
 		case 'create': {
-			const isPlanFile = false;
+			const isPlanFile = isSessionPlanPath(filePath);
 
 			// Plan files: invert condensed behavior
 			// - Regular mode: just show hint (user can type /plan to see full content)
@@ -201,7 +197,7 @@ export function renderToolResultMessage(
 			);
 		}
 		case 'update': {
-			const isPlanFile = false;
+			const isPlanFile = isSessionPlanPath(filePath);
 			return (
 				<FileEditToolUpdatedMessage
 					filePath={filePath}
