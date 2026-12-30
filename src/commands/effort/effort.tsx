@@ -1,6 +1,7 @@
 import * as React from 'react';
 import chalk from 'chalk';
 import { Box, Text, useInput } from '../../ink.js';
+import { UI_COLORS } from '../../utils/uiTheme.js';
 import { useAppState, useSetAppState } from '../../state/AppState.js';
 import type {
 	CommandResultDisplay,
@@ -37,12 +38,14 @@ const EFFORT_OPTIONS = [
 type EffortOption = (typeof EFFORT_OPTIONS)[number];
 
 const EFFORT_ACCENTS = {
-	auto: 'ansi:blackBright',
-	low: 'ansi:greenBright',
-	medium: 'ansi:cyanBright',
-	high: 'ansi:yellowBright',
-	xhigh: 'ansi:magentaBright',
+	auto: UI_COLORS.textSecondary,
+	low: UI_COLORS.success,
+	medium: UI_COLORS.accent,
+	high: UI_COLORS.warning,
+	xhigh: UI_COLORS.bash,
 } as const;
+
+const EFFORT_PICKER_MIN_HEIGHT = 9;
 
 function setEffortValue(effortValue: EffortValue): EffortCommandResult {
   const persistable = toPersistableEffort(effortValue);
@@ -223,14 +226,14 @@ function EffortPicker({
 			return;
 		}
 
-		if (key.leftArrow) {
+		if (key.leftArrow || key.upArrow) {
 			setSelectedIndex(index =>
 				index <= 0 ? EFFORT_OPTIONS.length - 1 : index - 1
 			);
 			return;
 		}
 
-		if (key.rightArrow || key.tab) {
+		if (key.rightArrow || key.downArrow || key.tab) {
 			setSelectedIndex(index =>
 				index >= EFFORT_OPTIONS.length - 1 ? 0 : index + 1
 			);
@@ -261,45 +264,66 @@ function EffortPicker({
 
 	if (submittedValue !== null) {
 		return (
-			<ApplySelectedEffortAndClose
-				value={submittedValue}
-				onDone={onDone}
-			/>
+			<Box paddingX={1} flexDirection="column" minHeight={EFFORT_PICKER_MIN_HEIGHT}>
+				<ApplySelectedEffortAndClose
+					value={submittedValue}
+					onDone={onDone}
+				/>
+				<Text color={UI_COLORS.accent}>Applying…</Text>
+			</Box>
 		);
 	}
 
 	return (
-		<Box paddingX={1} flexDirection="column" marginTop={1}>
+		<Box
+			paddingX={1}
+			flexDirection="column"
+			marginTop={1}
+			minHeight={EFFORT_PICKER_MIN_HEIGHT}
+		>
 			<Box flexDirection="row">
-				<Text color="ansi:cyanBright">◉ </Text>
-				<Text bold color="ansi:cyanBright">
+				<Text color={UI_COLORS.brand}>◎ </Text>
+				<Text bold color={UI_COLORS.textPrimary}>
 					Select effort
 				</Text>
 			</Box>
-			<Text dimColor>
-				←/→ 选择，Enter 确认，Esc 取消
+			<Text color={UI_COLORS.textMuted}>
+				<Text color={UI_COLORS.accent}>↑/↓</Text> 选择 ·{' '}
+				<Text color={UI_COLORS.accent}>Enter</Text> 确认 ·{' '}
+				<Text color={UI_COLORS.accent}>Esc</Text> 取消
 			</Text>
-			<Box flexDirection="row" marginTop={1} flexWrap="wrap">
+			<Box flexDirection="column" marginTop={1}>
 				{EFFORT_OPTIONS.map((option, index) => {
 					const isSelected = index === selectedIndex;
 					const isCurrent = option === currentValue;
 					const accent = EFFORT_ACCENTS[option];
 					return (
-						<Box key={option} marginRight={2}>
+						<Box key={option} height={1}>
 							<Text
-								color={isSelected ? accent : 'ansi:blackBright'}
+								color={
+									isSelected
+										? UI_COLORS.accent
+										: UI_COLORS.textMuted
+								}
 							>
 								{isSelected ? '› ' : '  '}
 							</Text>
 							<Text color={accent}>● </Text>
-							<Text color={accent} bold={isSelected}>
+							<Text
+								color={
+									isSelected
+										? UI_COLORS.textPrimary
+										: UI_COLORS.textSecondary
+								}
+								bold={isSelected}
+							>
 								{renderOptionLabel(option)}
 							</Text>
 							{option === 'low' ? (
-								<Text color="ansi:green"> (default)</Text>
+								<Text color={UI_COLORS.textMuted}> (default)</Text>
 							) : null}
 							{isCurrent ? (
-								<Text color="ansi:whiteBright">
+								<Text color={UI_COLORS.warning} bold>
 									{' · current'}
 								</Text>
 							) : null}
@@ -307,7 +331,6 @@ function EffortPicker({
 					);
 				})}
 			</Box>
-
 		</Box>
 	);
 }

@@ -27,6 +27,14 @@ export function useLogMessages(messages: Message[], ignore: boolean = false) {//
 
   useEffect(() => {//message ignore变化
     if (ignore) return
+    // Rewinding to the first prompt leaves no parent for the next submission.
+    if (messages.length === 0) {
+      callSeqRef.current++
+      lastRecordedLengthRef.current = 0
+      firstMessageUuidRef.current = undefined
+      lastParentUuidRef.current = undefined
+      return
+    }
 
     const currentFirstUuid = messages[0]?.uuid as UUID | undefined//当前第一个消息的uuid
     const prevLength = lastRecordedLengthRef.current//上一次记录的长度

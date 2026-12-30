@@ -114,21 +114,21 @@ export type MarkdownTheme = {
 }
 
 export const defaultMarkdownTheme: MarkdownTheme = {
-  text: 'ansi:white',
-  heading: 'ansi:blueBright',
-  headingStrong: 'ansi:cyanBright',
-  emphasis: 'ansi:magenta',
-  strong: 'ansi:magentaBright',
-  codeText: 'ansi:cyanBright',
-  codeBackground: 'ansi:black',
-  link: 'ansi:blueBright',
-  strike: 'ansi:blackBright',
-  quote: 'ansi:blackBright',
-  separator: 'ansi:blackBright',
-  tableHeader: 'ansi:white',
-  tableBorder: 'ansi:blackBright',
-  listMarker: 'ansi:cyanBright',
-  hr: 'ansi:blackBright',
+  text: '#E5E7EB',
+  heading: '#7DD3FC',
+  headingStrong: '#38BDF8',
+  emphasis: '#C4B5FD',
+  strong: '#F9FAFB',
+  codeText: '#7DD3FC',
+  codeBackground: '#181C24',
+  link: '#60A5FA',
+  strike: '#6B7280',
+  quote: '#9CA3AF',
+  separator: '#6B7280',
+  tableHeader: '#F3F4F6',
+  tableBorder: '#374151',
+  listMarker: '#38BDF8',
+  hr: '#374151',
 }
 
 

@@ -1,7 +1,7 @@
 
 import { createHash, type UUID } from 'crypto'
-import { dirname, isAbsolute, join, relative } from 'path'
-import type { Stats } from 'fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
+import { constants, type Stats } from 'fs'
 import { getOriginalCwd } from 'src/bootstrap/state'
 import { logError } from './log'
 import { getSessionId } from 'src/bootstrap/state'
@@ -24,6 +24,7 @@ export type FileHistoryBackup = {
   backupTime: Date
 }
 export type FileHistorySnapshot = {
+  projectRoot?: string
   messageId: UUID // The associated message ID for this snapshot
   trackedFileBackups: Record<string, FileHistoryBackup> // Map of file paths to backup versions
   timestamp: Date
@@ -59,10 +60,43 @@ function maybeShortenFilePath(filePath: string): string {//返回相对路径
     return filePath
   }
   const cwd = getOriginalCwd()
-  if (filePath.startsWith(cwd)) {
-    return relative(cwd, filePath)
-  }
+  const key = relative(cwd, filePath)
+  if (isProjectPath(key)) return key
   return filePath
+}
+
+export function isProjectPath(key: string): boolean {
+  return !!key && !isAbsolute(key) && key !== '..' && !key.startsWith('..' + sep)
+    && (process.platform !== 'win32' || !key.includes(':'))
+}
+
+export function fileHistoryRestoreStateFromLog(
+  history: FileHistorySnapshot[] = [],
+  projectPath = getOriginalCwd()
+): FileHistoryState {
+  const snapshots: FileHistorySnapshot[] = []
+  const trackedFiles = new Set<string>()
+  const root = getOriginalCwd()
+  for (const snapshot of history.slice(-MAX_SNAPSHOTS)) {
+    // Never reinterpret a different project's relative paths in this workspace.
+    const sourceRoot = snapshot.projectRoot ?? projectPath
+    if (typeof sourceRoot !== 'string' || relative(root, sourceRoot)) continue
+    if (!snapshot.trackedFileBackups) continue
+    const trackedFileBackups: Record<string, FileHistoryBackup> = Object.create(null)
+    for (const [path, backup] of Object.entries(snapshot.trackedFileBackups)) {
+      const key = relative(root, resolve(root, path))
+      if (!isProjectPath(key)) continue
+      if (!backup || !Number.isSafeInteger(backup.version) || backup.version < 1 ||
+          (backup.backupFileName !== null && !isBackupName(backup.backupFileName))) {
+        // A broken version must not fall through to a later deletion marker.
+        return { snapshots: [], trackedFiles: new Set(), snapshotSequence: 0 }
+      }
+      trackedFileBackups[key] = { ...backup, backupTime: new Date(backup.backupTime) }
+      trackedFiles.add(key)
+    }
+    snapshots.push({ ...snapshot, timestamp: new Date(snapshot.timestamp), trackedFileBackups })
+  }
+  return { snapshots, trackedFiles, snapshotSequence: snapshots.length ? history.length : 0 }
 }
 
 /**
@@ -93,16 +127,16 @@ export async function fileHistoryTrackEdit(
     return state
   })
   if (!captured) return//如果没有新状态
-  const mostRecent = captured.snapshots.at(-1)//取出最后一份快照
+  const mostRecent = captured.snapshots.at(-1)//取出最近的快照
   if (!mostRecent) {
     logError(new Error('FileHistory: Missing most recent snapshot'))
     return
   }
-  if (mostRecent.trackedFileBackups[trackingPath]) {//已经跟踪了
+  if (Object.hasOwn(mostRecent.trackedFileBackups, trackingPath)) {
 // 已在最近的快照中进行过跟踪；下次执行“重新生成快照”操作时，会重新检查修改时间并进行备份操作（如果内容有变化的话）。请勿修改 v1 备份文件。
     return
   }
-
+  //所以一般只备份还没被跟踪过的文件
   // Phase 2: async backup.异步创建备份
   let backup: FileHistoryBackup
   try {
@@ -119,7 +153,7 @@ export async function fileHistoryTrackEdit(
       const mostRecentSnapshot = state.snapshots.at(-1)//查看最新的一个备份
       if (
         !mostRecentSnapshot ||
-        mostRecentSnapshot.trackedFileBackups[trackingPath]//如果没找到或者 已经被跟踪了
+        Object.hasOwn(mostRecentSnapshot.trackedFileBackups, trackingPath)
       ) {
         return state
       }
@@ -171,7 +205,7 @@ export async function fileHistoryTrackEdit(
 /**
  * Creates a backup of the file at filePath. If the file does not exist
  * (ENOENT), records a null backup (file-did-not-exist marker). All IO is
- * async. Lazy mkdir: tries copyFile first, creates the directory on ENOENT.
+ * async. Never overwrite an existing backup when resuming a session.
  */
 async function createBackup(
   filePath: string | null,
@@ -181,8 +215,8 @@ async function createBackup(
     return { backupFileName: null, version, backupTime: new Date() }
   }
 
-  const backupFileName = getBackupFileName(filePath, version)//加密得到的文件名
-  const backupPath = resolveBackupPath(backupFileName)//保存路径
+  let backupFileName = getBackupFileName(filePath, version)
+  let backupPath = resolveBackupPath(backupFileName)
 
   // 第一步：如果源文件不存在，则记录一个空的备份文件并跳过复制操作。
   // 这样就能清晰地区分“源文件缺失”和“备份目录缺失”这两种情况——如果为这两种情况都设置一个统一的捕获条件
@@ -199,14 +233,18 @@ async function createBackup(
 
   // copyFile preserves content and avoids reading the whole file into the JS
   // heap (which the previous readFileSync+writeFileSync pipeline did, OOMing
-  // on large tracked files). Lazy mkdir: 99% of calls hit the fast path
-  // (directory already exists); on ENOENT, mkdir then retry.
-  try {
-    await copyFile(filePath, backupPath)//复制备份
-  } catch (e: unknown) {
-    if (!isENOENT(e)) throw e
-    await mkdir(dirname(backupPath), { recursive: true })//错误就重新创建文件路径
-    await copyFile(filePath, backupPath)//再拷贝
+  // on large tracked files).
+  await mkdir(dirname(backupPath), { recursive: true })
+  // A resumed chain may omit newer versions already stored in this session.
+  for (;;) {
+    try {
+      await copyFile(filePath, backupPath, constants.COPYFILE_EXCL)
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      backupFileName = getBackupFileName(filePath, ++version)
+      backupPath = resolveBackupPath(backupFileName)
+    }
   }
 
   // Preserve file permissions on the backup.
@@ -225,9 +263,16 @@ function getBackupFileName(filePath: string, version: number): string {//sha256�
     .update(filePath)
     .digest('hex')
     .slice(0, 16)
-  return `${fileNameHash}@v${version}`//文件名后缀加上v版本号
+  return `${fileNameHash}@v${version}`//文件名后缀加上v版本号 例0a6064e62605fae8@v1
 }
-function resolveBackupPath(backupFileName: string, sessionId?: string): string {
+function isBackupName(name: string): boolean {
+  return typeof name === 'string' && /^[a-f0-9]{16}@v[1-9]\d*$/.test(name)
+}
+
+export function resolveBackupPath(backupFileName: string, sessionId?: string): string {
+  if (!isBackupName(backupFileName)) {
+    throw new Error('Invalid file history backup name')
+  }
   const configDir = getEfrexConfigHomeDir()
   return join(
     configDir,
@@ -252,7 +297,7 @@ export async function fileHistoryMakeSnapshot(//增加一个快照、并且备�
 
 // 第 1 阶段：使用一个无操作的更新器来捕获当前状态，以便我们能够确定要备份哪些文件。
 // 返回相同的引用可确保对于任何遵循相同引用返回规则的包装器（如 src/CLAUDE.md 的包装器规则）来说，这仍是一个真正的无操作行为。而那些无条件展开的包装器则会触发一次额外的重新渲染；但对于每回合一次的调用来说，这是可以接受的。
-  let captured: FileHistoryState | undefined
+  let captured: FileHistoryState | undefined//captured保存了整个运行时的快照管理
   updateFileHistoryState(state => {//捕获状态
     captured = state
     return state
@@ -260,16 +305,16 @@ export async function fileHistoryMakeSnapshot(//增加一个快照、并且备�
   if (!captured) return // updateFileHistoryState was a 一个什么都不做的“占位函数”
 
   // Phase 2: do all IO async, outside the updater.
-  const trackedFileBackups: Record<string, FileHistoryBackup> = {}
+  const trackedFileBackups: Record<string, FileHistoryBackup> = Object.create(null)
   const mostRecentSnapshot = captured.snapshots.at(-1)
-  if (mostRecentSnapshot) {
+  if (mostRecentSnapshot) {//访问最近的文件快照
     await Promise.all(
       Array.from(captured.trackedFiles, async trackingPath => {//对每个已跟踪的文件
         try {
           const filePath = maybeExpandFilePath(trackingPath)//还原绝对路径
           const latestBackup =
             mostRecentSnapshot.trackedFileBackups[trackingPath]//根据路径拿出备份
-          const nextVersion = latestBackup ? latestBackup.version + 1 : 1//下一个版本号
+          const nextVersion = latestBackup ? latestBackup.version + 1 : 1//下一个版本号 递增
 
           // Stat the file once; ENOENT means the tracked file was deleted.
           let fileStats: Stats | undefined
@@ -302,7 +347,7 @@ export async function fileHistoryMakeSnapshot(//增加一个快照、并且备�
             trackedFileBackups[trackingPath] = latestBackup
             return
           }
-            //被修改了要重新创建备份
+            //这一轮用户对话到最近的一轮这个文件有没有变化要重新创建备份
           // File is newer than the latest backup, create a new backup
           trackedFileBackups[trackingPath] = await createBackup(
             filePath,
@@ -328,8 +373,9 @@ export async function fileHistoryMakeSnapshot(//增加一个快照、并且备�
           if (inherited) trackedFileBackups[trackingPath] = inherited
         }
       }
-      const now = new Date()
+      const now = new Date()//如果没有最近的快照的话会创建一个空的快照
       const newSnapshot: FileHistorySnapshot = {//新的快照
+        projectRoot: getOriginalCwd(),
         messageId,
         trackedFileBackups,
         timestamp: now,
@@ -404,10 +450,10 @@ export async function checkOriginFileChanged(
   return compareStatsAndContent(originalStats, backupStats, async () => {
     try {
       const [originalContent, backupContent] = await Promise.all([
-        readFile(originalFile, 'utf-8'),
-        readFile(backupPath, 'utf-8'),
+        readFile(originalFile),
+        readFile(backupPath),
       ])
-      return originalContent !== backupContent
+      return !originalContent.equals(backupContent)
     } catch {
       // File deleted between stat and read -> treat as changed.
       return true

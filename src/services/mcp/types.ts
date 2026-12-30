@@ -38,7 +38,7 @@ const McpXaaConfigSchema = lazySchema(() => z.boolean())
 const McpOAuthConfigSchema = lazySchema(() =>
   z.object({
     clientId: z.string().optional(),
-    callbackPort: z.number().int().positive().optional(),
+    callbackPort: z.number().int().positive().max(65535).optional(),
     authServerMetadataUrl: z
       .string()
       .url()
@@ -157,6 +157,7 @@ export type ConnectedMCPServer = {
   instructions?: string
   config: ScopedMcpServerConfig
   cleanup: () => Promise<void>
+  onAuthRequired?: () => void
 }
 
 export type FailedMCPServer = {

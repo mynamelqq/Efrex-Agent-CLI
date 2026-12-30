@@ -3,20 +3,25 @@ import { Box, Text, useInput } from '../ink.js';
 import MarkdownText from './MarkdownText.js';
 import { OffscreenFreeze } from './OffscreenFreeze.js';
 import type { ViewportMessage } from './MessageViewport.js';
+import {
+	UI_COLORS,
+	fitDisplayWidth,
+	padLeftDisplayWidth
+} from '../utils/uiTheme.js';
 
 // ─── Constants ──────────────────────────────────────────────────────
 
 const LONG_CONTENT_THRESHOLD = 20;
-const BRAND_COLOR = '#4fd1c5';
-const TOOL_COLOR = '#58a6ff';
-const TOOL_DONE_COLOR = '#6e7681';
-const TOOL_ERROR_COLOR = '#f85149';
-const THINKING_COLOR = '#6e7681';
-const META_COLOR = '#484f58';
-const USER_COLOR = '#8b949e';
-const BORDER_COLOR = '#30363d';
-const COMMAND_COLOR = '#d2a8ff';
-const BASH_COLOR = '#7ee787';
+const BRAND_COLOR = UI_COLORS.brand;
+const TOOL_COLOR = UI_COLORS.accent;
+const TOOL_DONE_COLOR = UI_COLORS.textMuted;
+const TOOL_ERROR_COLOR = UI_COLORS.error;
+const THINKING_COLOR = UI_COLORS.textMuted;
+const META_COLOR = UI_COLORS.textSubtle;
+const USER_COLOR = UI_COLORS.textSecondary;
+const BORDER_COLOR = UI_COLORS.border;
+const COMMAND_COLOR = UI_COLORS.brandSecondary;
+const BASH_COLOR = UI_COLORS.bash;
 
 // ─── Types ──────────────────────────────────────────────────────────
 
@@ -24,7 +29,7 @@ type TranscriptBlock =
 	| { kind: 'user'; message: ViewportMessage }
 	| { kind: 'assistant'; message: ViewportMessage }
 	| { kind: 'thinking'; message: ViewportMessage }
-	| { kind: 'command'; message: ViewportMessage; commandName?: string; commandType?: 'slash' | 'bash' }
+	| { kind: 'command'; message: ViewportMessage; commandName?: string; commandType?: 'slash' | 'bash' | 'interrupt' }
 	| {
 			kind: 'tool';
 			callMessage: ViewportMessage;
@@ -41,8 +46,7 @@ type Props = {
 // ─── Helpers ────────────────────────────────────────────────────────
 
 function truncateText(text: string, maxLength: number): string {
-	if (text.length <= maxLength) return text;
-	return text.slice(0, maxLength - 1) + '…';
+	return fitDisplayWidth(text, maxLength);
 }
 
 function escapeRegExp(text: string): string {
@@ -599,12 +603,7 @@ function MetaBlock({
 }
 
 function padMetaLine(text: string, width: number): string {
-	const safeWidth = Math.max(1, width);
-	const visibleText = text.length > safeWidth
-		? text.slice(0, safeWidth - 1) + '…'
-		: text;
-	const padding = Math.max(0, safeWidth - visibleText.length);
-	return `${' '.repeat(padding)}${visibleText}`;
+	return padLeftDisplayWidth(text, Math.max(1, width));
 }
 
 // ─── Spacer Logic ───────────────────────────────────────────────────

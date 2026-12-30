@@ -1,4 +1,4 @@
-import { useContext, type ReactNode } from 'react';
+import React, { useContext, type ReactNode } from 'react';
 import inkRender, { createRoot as inkCreateRoot } from './ink/root.js';
 import { TerminalSizeContext } from './ink/components/TerminalSizeContext.js';
 import BoxImpl from './ink/components/Box.js';
@@ -17,10 +17,21 @@ import type {
 	Root,
 } from './ink/root.js';
 import type { Props as BoxProps } from './ink/components/Box.js';
-import type { Props as TextProps } from './ink/components/Text.js';
+import type { Props as RawTextProps } from './ink/components/Text.js';
 import type { Key } from './ink/events/input-event.js';
 
-export type { BoxProps, Instance, Key, RenderOptions, Root, TextProps };
+export type TextProps = Omit<
+	RawTextProps,
+	'bold' | 'dim' | 'color' | 'backgroundColor'
+> & {
+	color?: RawTextProps['color'] | (string & {});
+	backgroundColor?: RawTextProps['backgroundColor'] | (string & {});
+	bold?: boolean;
+	dim?: boolean;
+	dimColor?: boolean;
+};
+
+export type { BoxProps, Instance, Key, RenderOptions, Root };
 
 export async function render(
 	node: ReactNode,
@@ -36,7 +47,35 @@ export async function createRoot(options?: RenderOptions): Promise<Root> {
 export const Box = BoxImpl;
 export const Link = LinkImpl;
 export const NoSelect = NoSelectImpl;
-export const Text = TextImpl;
+
+export function Text({
+	dimColor,
+	dim,
+	bold,
+	color,
+	backgroundColor,
+	...rest
+}: TextProps): ReactNode {
+	const resolvedProps = {
+		...rest,
+		...(color !== undefined ? { color: color as RawTextProps['color'] } : {}),
+		...(backgroundColor !== undefined
+			? {
+					backgroundColor:
+						backgroundColor as RawTextProps['backgroundColor']
+				}
+			: {})
+	};
+	const shouldDim = Boolean(dim ?? dimColor) && !bold;
+	if (bold) {
+		return React.createElement(TextImpl, { ...resolvedProps, bold: true });
+	}
+	if (shouldDim) {
+		return React.createElement(TextImpl, { ...resolvedProps, dim: true });
+	}
+	return React.createElement(TextImpl, resolvedProps);
+}
+
 export const Ansi = AnsiImpl;
 export const useApp = useAppImpl;
 export const useInput = useInputImpl;

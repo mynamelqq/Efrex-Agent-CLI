@@ -66,6 +66,38 @@ export type ColorType = 'foreground' | 'background'
 const RGB_REGEX = /^rgb\(\s?(\d+),\s?(\d+),\s?(\d+)\s?\)$/
 const ANSI_REGEX = /^ansi256\(\s?(\d+)\s?\)$/
 
+const NAMED_COLOR_ALIASES: Record<string, string> = {
+  black: 'ansi:black',
+  red: 'ansi:red',
+  green: 'ansi:green',
+  yellow: 'ansi:yellow',
+  blue: 'ansi:blue',
+  magenta: 'ansi:magenta',
+  cyan: 'ansi:cyan',
+  white: 'ansi:white',
+  gray: '#6B7280',
+  grey: '#6B7280',
+  blackBright: 'ansi:blackBright',
+  redBright: 'ansi:redBright',
+  greenBright: 'ansi:greenBright',
+  yellowBright: 'ansi:yellowBright',
+  blueBright: 'ansi:blueBright',
+  magentaBright: 'ansi:magentaBright',
+  cyanBright: 'ansi:cyanBright',
+  whiteBright: 'ansi:whiteBright',
+  // Semantic tokens used by shared components
+  subtle: '#6B7280',
+  inactive: '#6B7280',
+  suggestion: '#7DD3FC',
+  permission: '#7DD3FC',
+  ide: '#60A5FA',
+  success: '#4ADE80',
+  warning: '#FBBF24',
+  error: '#F87171',
+  bashBorder: '#C084FC',
+  text: '#E5E7EB',
+}
+
 export const colorize = (
   str: string,
   color: string | undefined,
@@ -75,8 +107,10 @@ export const colorize = (
     return str
   }
 
-  if (color.startsWith('ansi:')) {
-    const value = color.substring('ansi:'.length)
+  const resolvedColor = NAMED_COLOR_ALIASES[color] ?? color
+
+  if (resolvedColor.startsWith('ansi:')) {
+    const value = resolvedColor.substring('ansi:'.length)
     switch (value) {
       case 'black':
         return type === 'foreground' ? chalk.black(str) : chalk.bgBlack(str)
@@ -129,14 +163,14 @@ export const colorize = (
     }
   }
 
-  if (color.startsWith('#')) {
+  if (resolvedColor.startsWith('#')) {
     return type === 'foreground'
-      ? chalk.hex(color)(str)
-      : chalk.bgHex(color)(str)
+      ? chalk.hex(resolvedColor)(str)
+      : chalk.bgHex(resolvedColor)(str)
   }
 
-  if (color.startsWith('ansi256')) {
-    const matches = ANSI_REGEX.exec(color)
+  if (resolvedColor.startsWith('ansi256')) {
+    const matches = ANSI_REGEX.exec(resolvedColor)
 
     if (!matches) {
       return str
@@ -149,8 +183,8 @@ export const colorize = (
       : chalk.bgAnsi256(value)(str)
   }
 
-  if (color.startsWith('rgb')) {
-    const matches = RGB_REGEX.exec(color)
+  if (resolvedColor.startsWith('rgb')) {
+    const matches = RGB_REGEX.exec(resolvedColor)
 
     if (!matches) {
       return str

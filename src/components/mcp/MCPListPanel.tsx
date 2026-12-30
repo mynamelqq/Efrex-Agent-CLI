@@ -5,6 +5,7 @@ import { Box, Link, Text, useInput } from '../../ink.js';
 import type { ConfigScope } from '../../services/mcp/types.js';
 import { describeMcpConfigFilePath } from '../../services/mcp/utils.js';
 import { plural } from '../../utils/stringUtils.js';
+import { UI_COLORS } from '../../utils/uiTheme.js';
 import type { ServerInfo } from './types.js';
 
 type Props = {
@@ -219,15 +220,18 @@ export function MCPListPanel({
 
     return (
       <Box key={server.name}>
-        <Text color={isSelected ? 'suggestion' : undefined}>
+        <Text color={isSelected ? UI_COLORS.accent : UI_COLORS.textMuted}>
           {isSelected ? `${figures.pointer} ` : '  '}
         </Text>
         <Text color={status.color}>{status.icon}</Text>
-        <Text color={isSelected ? 'suggestion' : undefined}>
+        <Text
+          color={isSelected ? UI_COLORS.accent : UI_COLORS.textPrimary}
+          bold={isSelected}
+        >
           {' '}
           {server.name}
         </Text>
-        <Text color="ansi:blackBright">
+        <Text color={UI_COLORS.textMuted}>
           {' '}
           · {getTransportLabel(server.transport)}
         </Text>
@@ -246,16 +250,16 @@ export function MCPListPanel({
     return (
       <Box key={scope} flexDirection="column" marginBottom={1}>
         <Box>
-          <Text bold color="ansi:cyanBright">
+          <Text bold color={UI_COLORS.brandSoft}>
             {heading.label}
           </Text>
-          <Text color="ansi:blackBright">
+          <Text color={UI_COLORS.textMuted}>
             {' '}
             · {scopeServers.length}{' '}
             {plural(scopeServers.length, 'server')}
           </Text>
           {heading.path && (
-            <Text color="ansi:blackBright"> · {heading.path}</Text>
+            <Text color={UI_COLORS.textMuted}> · {heading.path}</Text>
           )}
         </Box>
         {scopeServers.map(renderServerItem)}
@@ -268,39 +272,40 @@ export function MCPListPanel({
       flexDirection="column"
       minHeight={panelMinHeight}
       paddingX={1}
+      marginTop={1}
     >
       <Box
         borderStyle="round"
-        borderColor="#B784FF"
+        borderColor={UI_COLORS.border}
         paddingX={1}
       >
-        <Text bold color="#D9A6FF">
+        <Text bold color={UI_COLORS.textPrimary}>
           MCP servers
         </Text>
-        <Text color="ansi:blackBright">
+        <Text color={UI_COLORS.textMuted}>
           {' '}
           · {servers.length} total
         </Text>
         {connectedCount > 0 && (
-          <Text color="ansi:greenBright">
+          <Text color={UI_COLORS.success}>
             {' '}
             · {connectedCount} connected
           </Text>
         )}
         {pendingCount > 0 && (
-          <Text color="ansi:yellowBright">
+          <Text color={UI_COLORS.warning}>
             {' '}
             · {pendingCount} connecting
           </Text>
         )}
         {problemCount > 0 && (
-          <Text color="ansi:redBright">
+          <Text color={UI_COLORS.error}>
             {' '}
             · {problemCount} attention
           </Text>
         )}
         {disabledCount > 0 && (
-          <Text color="ansi:blackBright">
+          <Text color={UI_COLORS.textMuted}>
             {' '}
             · {disabledCount} disabled
           </Text>

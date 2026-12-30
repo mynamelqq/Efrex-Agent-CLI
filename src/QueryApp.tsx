@@ -37,8 +37,19 @@ import {
 } from './utils/collapseReadSearch.js';
 import { CollapsedReadSearchContent } from './components/messages/CollapsedReadSearchContent.js';
 import type { RenderableMessage } from './package/message.js';
-import { Box, Text, useApp, useInput, useWindowSize } from './ink.js';
-import { getTerminalFocused } from './ink/terminal-focus-state.js';
+import {
+	Box,
+	Text,
+	useApp,
+	useInput,
+	useTerminalFocus,
+	useWindowSize
+} from './ink.js';
+import {
+	UI_COLORS,
+	horizontalRule,
+	padDisplayWidth
+} from './utils/uiTheme.js';
 import {
 	getOriginalCwd,
 	getSessionId,
@@ -307,17 +318,18 @@ type SlashCommandMatch = {
 	displayName: string;
 };
 
+const EMPTY_HEADER_LINES: string[] = [];
 const MAX_PROMPT_INPUT_ROWS = 6;
 const COMMAND_SELECTOR_VISIBLE_COUNT = 5;
 const APP_BRAND = 'efrex code';
 const APP_VERSION = CLI_APP_VERSION;
-const COMMAND_ROW_NAME = '#B784FF';
-const COMMAND_ROW_SELECTED_ACCENT = '#D16DFF';
-const COMMAND_ROW_ARG_MARKER = '#8B93A7';
-const COMMAND_ROW_ARG_VALUE = '#E6EAF2';
-const COMMAND_ROW_DESC = '#AAB3C5';
-const COMMAND_ROW_MUTED = '#6E7485';
-const API_ERROR_COLOR = 'rgb(255,107,128)';
+const COMMAND_ROW_NAME = UI_COLORS.brandSoft;
+const COMMAND_ROW_SELECTED_ACCENT = UI_COLORS.brand;
+const COMMAND_ROW_ARG_MARKER = UI_COLORS.textMuted;
+const COMMAND_ROW_ARG_VALUE = UI_COLORS.textPrimary;
+const COMMAND_ROW_DESC = UI_COLORS.textSecondary;
+const COMMAND_ROW_MUTED = UI_COLORS.textMuted;
+const API_ERROR_COLOR = UI_COLORS.error;
 const TURN_META_ID_BASE = 1_000_000_000;
 
 function getCurrentModel(): string {
@@ -1481,10 +1493,20 @@ function buildViewportMessages(
 				isLoading && !hasContentAfter
 					? unresolvedToolUseIDs
 					: new Set<string>();
+			const collapsedFingerprint = [
+				message.messages.length,
+				message.readCount,
+				message.searchCount,
+				message.listCount,
+				message.bashCount ?? 0,
+				message.mcpCallCount ?? 0,
+				inProgressToolUseIDs.size,
+				message.latestDisplayHint ?? ''
+			].join(':');
 			viewportMessages.push({
 				id: fallbackId,
 				role: 'meta',
-				text: '',
+				text: collapsedFingerprint,
 				isCollapsedToolGroup: true,
 				content: (
 					<CollapsedReadSearchContent
@@ -2437,9 +2459,9 @@ export type Props = {
 };
 
 type MainScrollbackProps = {
-	welcomeHeader: React.ComponentProps<
-		typeof MessageViewport
-	>['welcomeHeader'];
+	welcomeHeader: NonNullable<
+		React.ComponentProps<typeof MessageViewport>['welcomeHeader']
+	>;
 	messages: ViewportMessage[];
 	width: number;
 	alertMessage: string | null;
@@ -2466,7 +2488,7 @@ const MainScrollback = React.memo(function MainScrollback({
 				<WelcomeHeader {...welcomeHeader} />
 			</OffscreenFreeze>
 			<MessageViewport
-				headerLines={[]}
+				headerLines={EMPTY_HEADER_LINES}
 				messages={messages}
 				width={width}
 				alertMessage={alertMessage}
@@ -2500,7 +2522,7 @@ export default function QueryApp({
 }: Props) {
 	const { exit } = useApp();
 	const { columns, rows } = useWindowSize();
-	const isTerminalFocused = getTerminalFocused();
+	const isTerminalFocused = useTerminalFocus();
 	// Initialize input with any early input that was captured before REPL was ready.
 	// Using lazy initialization ensures cursor offset is set correctly in PromptInput.
 	const [inputValue, setInputValueRaw] = useState(() => consumeEarlyInput());
@@ -2743,7 +2765,7 @@ export default function QueryApp({
 	} | null>(null);
 	const loadingStartTimeRef = useRef<number | null>(null);
 
-	useLogMessages(messages, messages.length === initialMessages?.length);
+	useLogMessages(messages, messages === initialMessages);
 
 	useEffect(() => {
 		if (loading) {
@@ -2844,11 +2866,6 @@ export default function QueryApp({
 				// This filters unresolved tool uses and adds a synthetic assistant message if needed
 				const messages = deserializeMessages(log.messages);
 
-				// Restore file history and attribution state from the resumed conversation
-				restoreSessionStateFromLog(log, setAppState);
-				// if (log.fileHistorySnapshots) {
-				// 	void copyFileHistoryForResume(log);
-				// }
 				// Restore standalone agent context from the resumed conversation
 				// Always reset to the new session's values (or clear if none)
 
@@ -2902,6 +2919,7 @@ export default function QueryApp({
 				// cached name and write it to the wrong transcript on first message.
 				clearSessionMetadata();
 				restoreSessionMetadata(log);
+				restoreSessionStateFromLog(log, setAppState);
 
 				// Restore target session's costs from the data we read earlier
 				// if (targetSessionCosts) {
@@ -3092,6 +3110,14 @@ export default function QueryApp({
 				return;
 			}
 
+			if (key.tab) {
+				const selectedCommand = filteredCommands[selectedCommandIndex];
+				if (selectedCommand) {
+					handleCommandSelect(selectedCommand);
+				}
+				return;
+			}
+
 			if (key.return) {
 				const selectedCommand = filteredCommands[selectedCommandIndex];
 				if (selectedCommand) {
@@ -3101,9 +3127,6 @@ export default function QueryApp({
 					setFilteredCommands(commands);
 					setShowCommandSelector(false);
 					void onSubmit(commandValue);
-					return;
-
-					handleCommandSelect(selectedCommand);
 				}
 				return;
 			}
@@ -3316,7 +3339,6 @@ export default function QueryApp({
 				break;
 		}
 	}, []);
-	useEffect(() => {}, [compactUiState]);
 	const getToolUseContext = useCallback(
 		(
 			messages: MessageType[],
@@ -3363,6 +3385,13 @@ export default function QueryApp({
 				},
 				getAppState: () => store.getState(),
 				resume,
+				restoreConversation: message => {
+					if (!messagesRef.current.includes(message)) {
+						throw new Error('Message no longer in this conversation.');
+					}
+					restoreMessageSyncRef.current(message);
+					setCursorSyncKey(key => key + 1);
+				},
 				setAppState,
 				setResponseLength: updater => {
 					setCompactUiState(prev => {
@@ -3651,6 +3680,9 @@ export default function QueryApp({
 			if (messageIndex === -1) return;
 
 			setMessages(prev.slice(0, messageIndex)); //恢复
+			setCompletedTurnFooters(footers =>
+				footers.filter(footer => footer.afterMessageCount <= messageIndex)
+			);
 			// Careful, this has to happen after setMessages
 			setConversationId(randomUUID());
 			// Reset cached microcompact state so stale pinned cache edits
@@ -3683,9 +3715,7 @@ export default function QueryApp({
 		},
 		[setMessages, setAppState]
 	);
-	// Synchronous rewind + input population. Used directly by auto-restore on
-	// interrupt (so React batches with the abort's setMessages → single render,
-	// no flicker). MessageSelector wraps this in setImmediate via handleRestoreMessage.
+	// Batch truncation and prompt restoration for /rewind and interrupted turns.
 	const restoreMessageSync = useCallback(
 		(message: UserMessage) => {
 			rewindConversationTo(message);
@@ -3731,19 +3761,6 @@ export default function QueryApp({
 	);
 	restoreMessageSyncRef.current = restoreMessageSync;
 
-	// MessageSelector path: defer via setImmediate so the "Interrupted" message
-	// renders to static output before rewind — otherwise it remains vestigial
-	// at the top of the screen.
-	const handleRestoreMessage = useCallback(
-		async (message: UserMessage) => {
-			setImmediate(
-				(restore, message) => restore(message),
-				restoreMessageSync,
-				message
-			);
-		},
-		[restoreMessageSync]
-	);
 	const onSubmit = useCallback(
 		async (value: string) => {
 			const text = value.trim();
@@ -3896,11 +3913,11 @@ export default function QueryApp({
 		]
 	);
 
-	const terminalColumns = columns || process.stdout.columns || 80;
-	const terminalRows = rows || process.stdout.rows || 24;
-	const messageWidth = Math.max(8, terminalColumns - 4);
+	const terminalColumns = Math.max(24, columns || process.stdout.columns || 80);
+	const terminalRows = Math.max(8, rows || process.stdout.rows || 24);
+	const messageWidth = Math.max(16, terminalColumns - 4);
 	const transcriptColumnWidth = Math.max(
-		72,
+		32,
 		Math.min(
 			terminalColumns - 4,
 			terminalColumns - (terminalColumns >= 120 ? 8 : 4)
@@ -3909,12 +3926,13 @@ export default function QueryApp({
 	// The prompt row is already inside outer paddingX=1, and the leading "› "
 	// consumes 2 columns. The input itself should use the remaining content width.
 	const promptInputWidth = Math.max(8, terminalColumns - 4);
-	const inputRule = '─'.repeat(Math.max(8, terminalColumns - 2));
+	const inputRule = horizontalRule(Math.max(8, terminalColumns - 2));
 	const maxPromptInputRows = Math.max(1, MAX_PROMPT_INPUT_ROWS);
 	const permissionModeConfig = getPermissionModeConfig(
 		toolPermissionContext.mode
 	);
 	const permissionModeLabel = permissionModeConfig.title;
+	const permissionModeSymbol = permissionModeConfig.symbol;
 	const permissionModeColor = permissionModeConfig.color;
 
 	const isTranscriptMode = screen === 'transcript';
@@ -4022,7 +4040,6 @@ export default function QueryApp({
 			renderMessages,
 			renderTools,
 			completedTurnFooters,
-			isTranscriptMode,
 			loading,
 			commands
 		]
@@ -4091,9 +4108,9 @@ export default function QueryApp({
 	const { model: modelLabel, effort: effortLabel } =
 		useTranscriptHeaderInfo();
 	// The welcome card becomes terminal scrollback once a conversation grows.
-	// Keep its identity fixed for the session: updating the model text in an
-	// already-scrolled card forces Ink to repaint rows it can no longer reach,
-	// which interleaves the /model picker with conversation output.
+	// Keep its identity fixed for the session once messages exist: updating
+	// the model text in an already-scrolled card forces Ink to repaint rows
+	// it can no longer reach.
 	const initialWelcomeHeaderRef = useRef({
 		cwd: cwd(),
 		model: modelLabel,
@@ -4106,14 +4123,18 @@ export default function QueryApp({
 			effort: effortLabel
 		};
 	}
+	const welcomeModel = initialWelcomeHeaderRef.current.model;
+	const welcomeEffort = initialWelcomeHeaderRef.current.effort;
 	const welcomeHeader = useMemo(
 		() => ({
 			brand: APP_BRAND,
 			version: APP_VERSION,
-			...initialWelcomeHeaderRef.current,
+			cwd: initialWelcomeHeaderRef.current.cwd,
+			model: welcomeModel,
+			effort: welcomeEffort,
 			width: messageWidth
 		}),
-		[messageWidth]
+		[messageWidth, welcomeModel, welcomeEffort]
 	);
 	const highlightInputChrome =
 		isTerminalFocused && loading && !activeToolUseConfirm;
@@ -4174,18 +4195,23 @@ export default function QueryApp({
 		20,
 		commandSelectorWidth - commandNameWidth - 4
 	);
-	const bashInputAccentColor = 'ansi:magentaBright';
-	const inputRuleColor = inputMode === 'bash' ? bashInputAccentColor : 'gray';
+	const bashInputAccentColor = UI_COLORS.bash;
+	const inputRuleColor =
+		inputMode === 'bash'
+			? bashInputAccentColor
+			: !isTerminalFocused
+				? UI_COLORS.borderSubtle
+				: UI_COLORS.border;
 	const inputPromptColor =
 		inputMode === 'bash'
 			? bashInputAccentColor
 			: !isTerminalFocused
-				? 'gray'
+				? UI_COLORS.textMuted
 				: activeToolUseConfirm
-					? 'gray'
+					? UI_COLORS.textMuted
 					: loading
-						? 'ansi:blueBright'
-						: 'ansi:greenBright';
+						? UI_COLORS.info
+						: UI_COLORS.accent;
 	const inputPromptPrefix = inputMode === 'bash' ? '! ' : '› ';
 	// Process queued commands when query completes and queue has items
 
@@ -4232,6 +4258,9 @@ export default function QueryApp({
 		executeQueuedInput,
 		queryGuard
 	});
+	const activeToolResultReady = activeToolUseConfirm
+		? !loading || hasToolResultForConfirmation(messages, activeToolUseConfirm)
+		: false;
 	const toolPermissionOverlay = activeToolUseConfirm ? (
 		<PermissionRequest
 			key={activeToolUseConfirm.toolUseID}
@@ -4243,13 +4272,10 @@ export default function QueryApp({
 			verbose={false}
 			workerBadge={undefined}
 			currentMessageCount={messages.length}
+			toolResultReady={activeToolResultReady}
 			planResultReady={
 				isPlanPrompt(activeToolUseConfirm.tool.name) &&
-				(!loading || messages.some(message =>
-					message.type === 'user' && getToolResultBlocks(message).some(
-						({ block }) => block.tool_use_id === activeToolUseConfirm.toolUseID
-					)
-				))
+				activeToolResultReady
 			}
 		/>
 	) : null;
@@ -4335,19 +4361,27 @@ export default function QueryApp({
 							>
 								{commandSelectorRows.map((command, index) => {
 									if (!command) {
+										const emptyLabel =
+											filteredCommands.length === 0 &&
+											index === 0
+												? padDisplayWidth(
+														'  No matching commands',
+														commandSelectorWidth
+													)
+												: ' '.repeat(
+														commandSelectorWidth
+													);
 										return (
 											<Box
 												key={`empty-command-row-${index}`}
 												width="100%"
 												height={1}
 											>
-												<Text dimColor>
-													{filteredCommands.length ===
-														0 && index === 0
-														? ''
-														: ' '.repeat(
-																commandSelectorWidth
-															)}
+												<Text
+													color={UI_COLORS.textMuted}
+													wrap="truncate-end"
+												>
+													{emptyLabel}
 												</Text>
 											</Box>
 										);
@@ -4419,40 +4453,56 @@ export default function QueryApp({
 							<>
 								<Box
 									paddingLeft={2}
+									paddingRight={1}
 									width={terminalColumns - 2}
 									flexDirection="row"
 									justifyContent="space-between"
 								>
 									<Text color={permissionModeColor}>
+										{permissionModeSymbol
+											? `${permissionModeSymbol} `
+											: '● '}
 										{permissionModeLabel}
-										<Text color="ansi:blackBright">
+										<Text color={UI_COLORS.textMuted}>
 											{' '}
 											· Shift+Tab
 										</Text>
 									</Text>
-									<IdeStatusIndicator
-										ideSelection={ideSelection}
-										mcpClients={mcp.clients}
-									/>
+									<Box flexDirection="row" flexShrink={0}>
+										<IdeStatusIndicator
+											ideSelection={ideSelection}
+											mcpClients={mcp.clients}
+										/>
+										{messages.length > 0 &&
+										terminalColumns >= 68 ? (
+											<Text color={UI_COLORS.textMuted}>
+												{'  '}Ctrl+O transcript
+											</Text>
+										) : null}
+									</Box>
 								</Box>
 								{/*
-								 * Main-screen Ink output lives in terminal scrollback.  Keep this
-								 * optional footer row mounted even when its text is absent: removing
-								 * it after the task list auto-cleans shifts the prompt upward and
-								 * VS Code can retain the old prompt rows after a background resize.
+								 * Main-screen Ink output lives in terminal scrollback. Keep this
+								 * footer row permanently mounted at height=1 so transient hints
+								 * (exitHint, bash mode, task toggle) replace text in place without
+								 * ever shifting the prompt upward or leaving residual shadows.
 								 */}
 								<Box paddingLeft={2} height={1}>
-									{inputMode === 'bash' ? (
+									{exitHint ? (
+										<Text color={UI_COLORS.warning}>
+											再按一次 Ctrl+C 退出
+										</Text>
+									) : inputMode === 'bash' ? (
 										<Text color={bashInputAccentColor}>
-											! for bash mode
+											! bash mode · Backspace/Esc to exit
 										</Text>
 									) : tasksV2 && tasksV2.length > 0 ? (
-										<Text color="ansi:blackBright">
+										<Text color={UI_COLORS.textMuted}>
 											Ctrl+T to{' '}
 											{appState.expandedView === 'tasks'
 												? 'hide'
 												: 'show'}{' '}
-											tasks
+											tasks ({tasksV2.length})
 										</Text>
 									) : (
 										<Text>{' '}</Text>
@@ -4463,14 +4513,6 @@ export default function QueryApp({
 					</>
 				) : null}
 			</Box>
-
-			{!showCommandSelector && exitHint ? (
-				<Box flexDirection="column" flexShrink={0}>
-					<Box>
-						<Text color="subtle">再按一次 Ctrl+C 退出</Text>
-					</Box>
-				</Box>
-			) : null}
 		</Box>
 	);
 
@@ -4510,13 +4552,18 @@ export default function QueryApp({
 		<Box flexDirection="column" width="100%" paddingTop={1}>
 			<Box paddingX={2} width="100%">
 				<Box flexDirection="column" width={transcriptColumnWidth}>
-					<Text color="#e5e7eb" bold>
-						Transcript
+					<Box flexDirection="row" justifyContent="space-between">
+						<Text color={UI_COLORS.textPrimary} bold>
+							Transcript
+						</Text>
+						<Text color={UI_COLORS.textMuted}>{modelLabel}</Text>
+					</Box>
+					<Text color={UI_COLORS.textSecondary} wrap="truncate-end">
+						{process.cwd()}
 					</Text>
-					<Text color="#6b7280">{process.cwd()}</Text>
-					<Text color="#4b5563">
-						{modelLabel} · {transcriptStats.steps} steps ·{' '}
-						{transcriptStats.tools} tools
+					<Text color={UI_COLORS.textMuted}>
+						{transcriptStats.steps} steps · {transcriptStats.tools}{' '}
+						tools
 						{transcriptStats.slashCommands > 0
 							? ` · ${transcriptStats.slashCommands} slash`
 							: ''}
@@ -4524,8 +4571,8 @@ export default function QueryApp({
 							? ` · ${transcriptStats.bashCommands} bash`
 							: ''}
 					</Text>
-					<Text color="#374151">
-						{'─'.repeat(Math.max(24, transcriptColumnWidth))}
+					<Text color={UI_COLORS.border}>
+						{horizontalRule(Math.max(24, transcriptColumnWidth))}
 					</Text>
 				</Box>
 			</Box>
@@ -4549,10 +4596,10 @@ export default function QueryApp({
 	);
 
 	const transcriptBottom = (
-		<Box flexDirection="column" flexShrink={0} paddingTop={1}>
-			<Text color="#4b5563">
-				Ctrl+O / Esc close · Ctrl+B/F page · Home/End jump · j/k
-				navigate · Tab collapse Tool
+		<Box flexDirection="column" flexShrink={0} paddingX={2} paddingTop={1}>
+			<Text color={UI_COLORS.textMuted} wrap="truncate-end">
+				Esc / Ctrl+O close · Ctrl+B/F page · Home/End jump · Tab toggle
+				tools
 			</Text>
 		</Box>
 	);

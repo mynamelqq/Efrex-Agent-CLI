@@ -357,21 +357,25 @@ function TableBlock({
 			)
 		);
 	});
-	const separator = `+-${columnWidths.map(width => '-'.repeat(width)).join('-+-')}-+`;
+	const topBorder = `┌─${columnWidths.map(w => '─'.repeat(w)).join('─┬─')}─┐`;
+	const midBorder = `├─${columnWidths.map(w => '─'.repeat(w)).join('─┼─')}─┤`;
+	const bottomBorder = `└─${columnWidths.map(w => '─'.repeat(w)).join('─┴─')}─┘`;
 	const renderRow = (cells: string[]) =>
-		`| ${cells.map((cell, index) => padCell(truncateCell(cell, columnWidths[index]), columnWidths[index])).join(' | ')} |`;
+		`│ ${cells.map((cell, index) => padCell(truncateCell(cell, columnWidths[index]), columnWidths[index])).join(' │ ')} │`;
 
 	return (
 		<Box flexDirection="column" marginY={1}>
-			<Text color={theme.tableBorder}>{separator}</Text>
+			<Text color={theme.tableBorder}>{topBorder}</Text>
 			<Text color={theme.tableHeader} bold>
 				{renderRow(normalizedHeaders)}
 			</Text>
-			<Text color={theme.tableBorder}>{separator}</Text>
+			<Text color={theme.tableBorder}>{midBorder}</Text>
 			{normalizedRows.map((row, index) => (
-				<Text key={index}>{renderRow(row)}</Text>
+				<Text key={index} color={theme.text}>
+					{renderRow(row)}
+				</Text>
 			))}
-			<Text color={theme.tableBorder}>{separator}</Text>
+			<Text color={theme.tableBorder}>{bottomBorder}</Text>
 		</Box>
 	);
 }
@@ -387,15 +391,21 @@ function CodeBlock({
 }) {
 	return (
 		<Box flexDirection="column" marginY={1}>
-			{language && <Text color={theme.separator}>{language}</Text>}
-			{(lines.length > 0 ? lines : ['']).map((line, index) => (
-				<Text
-					key={index}
-					color={theme.codeText}
-					backgroundColor={theme.codeBackground}
-				>
-					{line || ' '}
+			{language ? (
+				<Text color={theme.separator} dim>
+					{`│ ${language}`}
 				</Text>
+			) : null}
+			{(lines.length > 0 ? lines : ['']).map((line, index) => (
+				<Box key={index} flexDirection="row">
+					<Text color={theme.tableBorder}>{'│ '}</Text>
+					<Text
+						color={theme.codeText}
+						backgroundColor={theme.codeBackground}
+					>
+						{line || ' '}
+					</Text>
+				</Box>
 			))}
 		</Box>
 	);

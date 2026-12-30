@@ -1,5 +1,6 @@
 import React from 'react';
 import { Box, Text } from '../ink.js';
+import type { Color } from '../ink/styles.js';
 import chalk from 'chalk';
 import { stringWidth } from '../ink/stringWidth.js';
 import MarkdownText, {
@@ -9,11 +10,12 @@ import MarkdownText, {
 import { OffscreenFreeze } from './OffscreenFreeze.js';
 import MessageHeader from './MessageHeader.js';
 import WelcomeHeader, { type WelcomeHeaderProps } from './WelcomeHeader.js';
+import { UI_COLORS } from '../utils/uiTheme.js';
 
-const USER_MESSAGE_BG = '#2e2f30';
-const USER_MESSAGE_FG = '#f0f0ea';
-const ASSISTANT_BRAND = '#23d3b6';
-const API_ERROR_COLOR = 'rgb(255,107,128)';
+const USER_MESSAGE_BG = UI_COLORS.surfaceUser;
+const USER_MESSAGE_FG = UI_COLORS.surfaceUserText;
+const ASSISTANT_BRAND = UI_COLORS.brand;
+const API_ERROR_COLOR = UI_COLORS.error;
 
 export type ViewportMessage = {
 	id: number;
@@ -22,14 +24,13 @@ export type ViewportMessage = {
 	content?: React.ReactNode;
 	toolPhase?: 'call' | 'done' | 'error';
 	toolDisplayStyle?: 'use' | 'result' | 'progress';
+	/** Marks output from local commands or user interrupts */
 	commandType?: 'slash' | 'bash' | 'interrupt';
 	toolUseId?: string;
 	animatePrefix?: 'blink';
 	tone?: 'error';
 	compactMcpLabel?: string;
 	toolName?: string;
-	/** Marks output from local commands; distinguishes slash commands from bash */
-	commandType?: 'slash' | 'bash';
 	/** Stable text representation of the tool call (without progress updates) */
 	baseText?: string;
 	/** Meta-rendered row that participates in tool-block vertical spacing. */
@@ -103,7 +104,12 @@ function MessageViewport({
 					<MessageHeader lines={headerLines} />
 				))}
 			{alertMessage ? (
-				<Text color="redBright">错误: {alertMessage}</Text>
+				<Box flexDirection="row" marginBottom={1}>
+					<Text color={API_ERROR_COLOR} bold>
+						{'✗ '}
+					</Text>
+					<Text color={API_ERROR_COLOR}>{alertMessage}</Text>
+				</Box>
 			) : null}
 			{messages.map((message, index) => (
 				<ViewportMessageRow
@@ -115,7 +121,7 @@ function MessageViewport({
 					variant={variant}
 				/>
 			))}
-			{statusLine ? <Text color="yellow">{statusLine}</Text> : null}
+			{statusLine ? <Text color={UI_COLORS.warning}>{statusLine}</Text> : null}
 		</Box>
 	);
 }
@@ -160,25 +166,40 @@ const ViewportMessageRow = React.memo(
 			</OffscreenFreeze>
 		);
 	},
-	(previous, next) =>
-		previous.width === next.width &&
-		(previous.message.animatePrefix !== 'blink' ||
-			previous.blinkOn === next.blinkOn) &&
-		previous.variant === next.variant &&
-		previous.message.id === next.message.id &&
-		previous.message.role === next.message.role &&
-		previous.message.text === next.message.text &&
-		previous.message.content === next.message.content &&
-		previous.message.toolPhase === next.message.toolPhase &&
-		previous.message.toolDisplayStyle === next.message.toolDisplayStyle &&
-		previous.message.toolUseId === next.message.toolUseId &&
-		previous.message.isCollapsedToolGroup ===
-			next.message.isCollapsedToolGroup &&
-		previous.message.animatePrefix === next.message.animatePrefix &&
-		previous.previousMessage?.id === next.previousMessage?.id &&
-		previous.previousMessage?.role === next.previousMessage?.role &&
-		previous.previousMessage?.toolDisplayStyle ===
-			next.previousMessage?.toolDisplayStyle
+	(previous, next) => {
+		const contentStable =
+			previous.message.content === next.message.content ||
+			(Boolean(previous.message.isCollapsedToolGroup) &&
+				Boolean(next.message.isCollapsedToolGroup) &&
+				previous.message.text === next.message.text) ||
+			(previous.message.role === 'tool' &&
+				next.message.role === 'tool' &&
+				previous.message.toolPhase !== 'call' &&
+				next.message.toolPhase !== 'call' &&
+				previous.message.text === next.message.text);
+
+		return (
+			previous.width === next.width &&
+			(previous.message.animatePrefix !== 'blink' ||
+				previous.blinkOn === next.blinkOn) &&
+			previous.variant === next.variant &&
+			previous.message.id === next.message.id &&
+			previous.message.role === next.message.role &&
+			previous.message.text === next.message.text &&
+			contentStable &&
+			previous.message.toolPhase === next.message.toolPhase &&
+			previous.message.toolDisplayStyle ===
+				next.message.toolDisplayStyle &&
+			previous.message.toolUseId === next.message.toolUseId &&
+			previous.message.isCollapsedToolGroup ===
+				next.message.isCollapsedToolGroup &&
+			previous.message.animatePrefix === next.message.animatePrefix &&
+			previous.previousMessage?.id === next.previousMessage?.id &&
+			previous.previousMessage?.role === next.previousMessage?.role &&
+			previous.previousMessage?.toolDisplayStyle ===
+				next.previousMessage?.toolDisplayStyle
+		);
+	}
 );
 
 function getViewportMessageKey(message: ViewportMessage): string {
@@ -232,7 +253,12 @@ function renderMessageNode(
 
 		const content = message.text ? padMetaLine(message.text, width) : ' ';
 		return (
-			<Text key={message.id} color="gray" dimColor wrap="truncate-end">
+			<Text
+				key={message.id}
+				color={UI_COLORS.textMuted}
+				dim
+				wrap="truncate-end"
+			>
 				{content}
 			</Text>
 		);
@@ -278,22 +304,24 @@ function renderMessageNode(
 
 		return (
 			<Box key={message.id} flexDirection="row" width={width}>
-				<Box backgroundColor={USER_MESSAGE_BG} flexShrink={0} width={2}>
-					<Text color={USER_MESSAGE_FG}>{'> '}</Text>
+				<Box backgroundColor={USER_MESSAGE_BG} flexShrink={0} width={3}>
+					<Text color={UI_COLORS.accent} bold>
+						{' › '}
+					</Text>
 				</Box>
 				<Box
 					backgroundColor={USER_MESSAGE_BG}
 					flexDirection="column"
 					flexGrow={1}
 					flexShrink={1}
-					width={Math.max(1, width - 2)}
+					width={Math.max(1, width - 3)}
 				>
 					{message.content ? (
 						message.content
 					) : (
 						<MarkdownText
 							text={message.text}
-							width={Math.max(1, width - 2)}
+							width={Math.max(1, width - 3)}
 						/>
 					)}
 				</Box>
@@ -424,10 +452,10 @@ function renderMessage(
 
 		return [
 			...plainLines.map((line, index) => {
-				const prefix = index === 0 ? '> ' : '  ';
+				const prefix = index === 0 ? ' › ' : '   ';
 				return chalk.bgHex(USER_MESSAGE_BG).hex(USER_MESSAGE_FG)(
 					padPlain(
-						`${prefix}${truncatePlain(line, Math.max(1, width - 2))}`,
+						`${prefix}${truncatePlain(line, Math.max(1, width - 3))}`,
 						width
 					)
 				);
@@ -480,19 +508,25 @@ function getToolPrefix(
 	blinkOn: boolean,
 	useChalk = false,
 	variant: 'default' | 'transcript' = 'default'
-): { toolPrefix: string; prefixColor: 'redBright' | 'cyanBright' | 'gray' } {
-	const prefixColor =
+): { toolPrefix: string; prefixColor: Color } {
+	const prefixColor: Color =
 		message.toolDisplayStyle === 'use'
 			? message.toolPhase === 'error'
-				? 'redBright'
-				: 'cyanBright'
-			: 'gray';
-	const cyan = (value: string) =>
-		useChalk ? chalk.cyanBright(value) : value;
-	const red = (value: string) => (useChalk ? chalk.redBright(value) : value);
-	const gray = (value: string) => (useChalk ? chalk.gray(value) : value);
+				? UI_COLORS.error
+				: message.toolPhase === 'done'
+					? UI_COLORS.success
+					: UI_COLORS.accent
+			: UI_COLORS.textMuted;
+	const accent = (value: string) =>
+		useChalk ? chalk.hex(UI_COLORS.accent)(value) : value;
+	const success = (value: string) =>
+		useChalk ? chalk.hex(UI_COLORS.success)(value) : value;
+	const red = (value: string) =>
+		useChalk ? chalk.hex(UI_COLORS.error)(value) : value;
+	const gray = (value: string) =>
+		useChalk ? chalk.hex(UI_COLORS.textMuted)(value) : value;
 	if (message.commandType === 'interrupt') {
-		return { toolPrefix: gray('⎿  '), prefixColor: 'gray' };
+		return { toolPrefix: gray('⎿  '), prefixColor: UI_COLORS.textMuted };
 	}
 
 	if (message.toolDisplayStyle === 'use') {
@@ -500,24 +534,35 @@ function getToolPrefix(
 			return {
 				toolPrefix: blinkOn
 					? variant === 'transcript'
-						? cyan('◦  ')
-						: cyan('•  ')
+						? accent('◦  ')
+						: accent('•  ')
 					: '   ',
 				prefixColor
 			};
 		}
 
+		if (message.toolPhase === 'error') {
+			return {
+				toolPrefix: red(variant === 'transcript' ? '◆  ' : '●  '),
+				prefixColor
+			};
+		}
+
+		if (message.toolPhase === 'done') {
+			return {
+				toolPrefix: success(variant === 'transcript' ? '◇  ' : '●  '),
+				prefixColor
+			};
+		}
+
 		return {
-			toolPrefix:
-				message.toolPhase === 'error'
-					? red(variant === 'transcript' ? '◆  ' : '●  ')
-					: cyan(variant === 'transcript' ? '◇  ' : '●  '),
+			toolPrefix: accent(variant === 'transcript' ? '◇  ' : '●  '),
 			prefixColor
 		};
 	}
 
 	return {
-		toolPrefix: gray(variant === 'transcript' ? '   ·  ' : '   ↳  '),
+		toolPrefix: gray(variant === 'transcript' ? '   ·  ' : '   ⎿  '),
 		prefixColor
 	};
 }

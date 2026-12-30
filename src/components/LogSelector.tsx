@@ -7,10 +7,12 @@ import { formatLogMetadata } from '../utils/format.js';
 import { getLogDisplayTitle } from '../utils/log.js';
 import { truncateToWidth } from '../utils/truncate.js';
 
-const CARD_BORDER_COLOR = '#8758d8';
-const CARD_ACCENT_COLOR = '#bd7cff';
-const SESSION_TITLE_COLOR = '#c4cad3';
-const SESSION_METADATA_COLOR = '#7f8999';
+import { UI_COLORS } from '../utils/uiTheme.js';
+
+const CARD_BORDER_COLOR = UI_COLORS.border;
+const CARD_ACCENT_COLOR = UI_COLORS.accent;
+const SESSION_TITLE_COLOR = UI_COLORS.textPrimary;
+const SESSION_METADATA_COLOR = UI_COLORS.textMuted;
 const MAX_VISIBLE_SESSIONS = 5;
 
 export type LogSelectorProps = {

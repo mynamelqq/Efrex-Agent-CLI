@@ -12,9 +12,11 @@ type Props = {
 	onInteraction: () => void;
 };
 
-const ACTIVE = '#bd7cff';
-const TEXT = '#c4cad3';
-const MUTED = '#7f8999';
+import { UI_COLORS } from '../../../utils/uiTheme.js';
+
+const ACTIVE = UI_COLORS.accent;
+const TEXT = UI_COLORS.textPrimary;
+const MUTED = UI_COLORS.textMuted;
 
 export function SubmitQuestionsView({
 	questions,

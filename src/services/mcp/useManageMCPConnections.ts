@@ -10,7 +10,7 @@ import {
 } from 'src/services/mcp/config.js'
 import {
   clearServerCache,
-  connectToServer,
+  fetchToolsForClient, fetchResourcesForClient, fetchCommandsForClient,
   getMcpToolsCommandsAndResources,
   reconnectMcpServerImpl,
 } from './client.js'
@@ -27,6 +27,9 @@ import { getMcpPrefix } from 'src/utils/mcpStringUtils.js'
 import { commandBelongsToServer } from './utils.js'
 import { getClaudeCodeMcpConfigs } from './config.js'
 import { logForDebugging } from '../../utils/debug.js'
+
+import { ToolListChangedNotificationSchema, ResourceListChangedNotificationSchema, PromptListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
+import { createMcpAuthTool, resourceTools } from '../../tools/MCPTool/connectionTools.js'
 
 const MAX_RECONNECT_ATTEMPTS = 5
 const INITIAL_BACKOFF_MS = 1000
@@ -79,27 +82,9 @@ type PendingUpdate = MCPServerConnection & {
   resources?: ServerResource[]
 }
 
-async function connectServer(
-  name: string,
-  config: ScopedMcpServerConfig,
-): Promise<{
-  client: MCPServerConnection
-  tools: Tool[]
-  commands: Command[]
-  resources?: ServerResource[]
-}> {
-  const client = await connectToServer(name, config)
-  return {
-    client,
-    tools: [],
-    commands: [],
-    resources: undefined,
-  }
-}
-
 export function useManageMCPConnections(
   dynamicMcpConfig: Record<string, ScopedMcpServerConfig> | undefined,
-  _isStrictMcpConfig = false,
+  isStrictMcpConfig = false,
 ) {
   const store = useAppStateStore()
   const setAppState = useSetAppState()
@@ -124,15 +109,15 @@ export function useManageMCPConnections(
           ...client
         } = update
         const tools =
-          client.type === 'disabled' || client.type === 'failed'
+          client.type !== 'connected'
             ? (rawTools ?? [])
             : rawTools
         const commands =
-          client.type === 'disabled' || client.type === 'failed'
+          client.type !== 'connected'
             ? (rawCmds ?? [])
             : rawCmds
         const resources =
-          client.type === 'disabled' || client.type === 'failed'
+          client.type !== 'connected'
             ? (rawRes ?? [])
             : rawRes
 
@@ -155,10 +140,13 @@ export function useManageMCPConnections(
             ? [...mcp.clients, client]
             : mcp.clients.map(c => (c.name === client.name ? client : c))
 
-        const updatedTools =
-          tools === undefined
-            ? mcp.tools
-            : [...reject(mcp.tools, t => t.name?.startsWith(prefix)), ...tools]
+        const updatedTools = (tools === undefined
+          ? mcp.tools
+          : [...reject(mcp.tools, t => t.mcpInfo?.serverName === client.name || t.name.startsWith(prefix)), ...tools]
+        ).filter(tool => !resourceTools.includes(tool))
+        if (updatedClients.some(c => c.type === 'connected' && c.capabilities.resources)) {
+          updatedTools.push(...resourceTools)
+        }
 
         const updatedCommands =
           commands === undefined
@@ -173,12 +161,9 @@ export function useManageMCPConnections(
         const updatedResources =
           resources === undefined
             ? mcp.resources
-            : {
-                ...mcp.resources,
-                ...(resources.length > 0
-                  ? { [client.name]: resources }
-                  : omit(mcp.resources, client.name)),
-              }
+            : resources.length > 0
+              ? { ...mcp.resources, [client.name]: resources }
+              : omit(mcp.resources, client.name)
 
         mcp = {
           ...mcp,
@@ -227,24 +212,63 @@ export function useManageMCPConnections(
       commands: Command[]
       resources?: ServerResource[]
     }) => {
+      if (client.type === 'needs-auth') {
+        tools = [createMcpAuthTool(client, async () => {
+          const result = await reconnectMcpServerImpl(client.name, client.config)
+          onConnectionAttempt(result)
+          return result.client
+        })]
+      }
+      if (client.type === 'connected' && isMcpServerDisabled(client.name)) {
+        void clearServerCache(client.name, client.config)
+        return
+      }
       updateServer({ ...client, tools, commands, resources })
 
       if (client.type !== 'connected') {
         return
       }
 
-      client.client.onclose = () => {
-        const configType = client.config.type ?? 'stdio'
-
-        void clearServerCache(client.name, client.config).catch(() => {
-          logMCPDebug(
-            client.name,
-            `Failed to invalidate the server cache: ${client.name}`,
-          )
+      const active = () => !isMcpServerDisabled(client.name) &&
+        store.getState().mcp.clients.some(c => c.type === 'connected' && c.client === client.client)
+      if (client.capabilities.tools?.listChanged) {
+        client.client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
+          fetchToolsForClient.cache.delete(client.name)
+          const tools = await fetchToolsForClient(client)
+          if (active()) updateServer({...client, tools})
         })
-
+      }
+      if (client.capabilities.resources?.listChanged) {
+        client.client.setNotificationHandler(ResourceListChangedNotificationSchema, async () => {
+          fetchResourcesForClient.cache.delete(client.name)
+          const resources = await fetchResourcesForClient(client)
+          if (active()) updateServer({...client, resources})
+        })
+      }
+      if (client.capabilities.prompts?.listChanged) {
+        client.client.setNotificationHandler(PromptListChangedNotificationSchema, async () => {
+          fetchCommandsForClient.cache.delete(client.name)
+          const commands = await fetchCommandsForClient(client)
+          if (active()) updateServer({...client, commands})
+        })
+      }
+      client.onAuthRequired = () => {
+        if (!active()) return
+        void clearServerCache(client.name, client.config).then(() => {
+          if (!active()) return
+          onConnectionAttempt({
+            client: {name: client.name, config: client.config, type: 'needs-auth'},
+            tools: [], commands: [], resources: [],
+          })
+        })
+      }
+      const onClose = client.client.onclose
+      client.client.onclose = () => {
+        onClose?.()
+        if (isMcpServerDisabled(client.name)) return
+        const configType = client.config.type ?? 'stdio'
         if (configType === 'stdio' || configType === 'sdk') {
-          updateServer({ ...client, type: 'failed' })
+          updateServer({ name: client.name, config: client.config, type: 'failed' })
           return
         }
 
@@ -262,16 +286,18 @@ export function useManageMCPConnections(
 
         const reconnectWithBackoff = async () => {
           for (let attempt = 1; attempt <= MAX_RECONNECT_ATTEMPTS; attempt++) {
+            if (isMcpServerDisabled(client.name)) return
             updateServer({
-              ...client,
+              name: client.name,
+              config: client.config,
               type: 'pending',
               reconnectAttempt: attempt,
               maxReconnectAttempts: MAX_RECONNECT_ATTEMPTS,
             })
 
             try {
-              const result = await connectServer(client.name, client.config)
-              if (result.client.type === 'connected') {
+              const result = await reconnectMcpServerImpl(client.name, client.config)
+              if (result.client.type === 'connected' || result.client.type === 'needs-auth') {
                 reconnectTimersRef.current.delete(client.name)
                 onConnectionAttempt(result)
                 return
@@ -310,7 +336,7 @@ export function useManageMCPConnections(
         void reconnectWithBackoff()
       }
     },
-    [updateServer],
+    [store, updateServer],
   )
 
   const sessionId = getSessionId()
@@ -318,7 +344,7 @@ export function useManageMCPConnections(
   useEffect(() => {
     async function initializeServersAsPending() {
       const { servers: existingConfigs, errors: mcpErrors } =
-        await getClaudeCodeMcpConfigs(dynamicMcpConfig)
+        isStrictMcpConfig ? {servers: {}, errors: []} : await getClaudeCodeMcpConfigs(dynamicMcpConfig)
       const configs = { ...existingConfigs, ...dynamicMcpConfig }
 
       // Add MCP errors to plugin errors for UI visibility (deduplicated)
@@ -360,6 +386,7 @@ export function useManageMCPConnections(
     })
   }, [
     dynamicMcpConfig,
+    isStrictMcpConfig,
     setAppState,
     sessionId,
   ])
@@ -368,7 +395,7 @@ export function useManageMCPConnections(
 
     async function loadAndConnectMcpConfigs() {
       const { servers: claudeCodeConfigs, errors: mcpErrors } =
-        await getClaudeCodeMcpConfigs(dynamicMcpConfig)
+        isStrictMcpConfig ? {servers: {}, errors: []} : await getClaudeCodeMcpConfigs(dynamicMcpConfig)
       if (cancelled) return
 
       // Add MCP errors to plugin errors for UI visibility (deduplicated)
@@ -398,6 +425,7 @@ export function useManageMCPConnections(
     }
   }, [
     dynamicMcpConfig,
+    isStrictMcpConfig,
     onConnectionAttempt,
     setAppState,
     sessionId,
@@ -436,7 +464,7 @@ export function useManageMCPConnections(
         config: client.config,
       })
 
-      const result = await connectServer(serverName, client.config)
+      const result = await reconnectMcpServerImpl(serverName, client.config)
       onConnectionAttempt(result)
       return result
     },

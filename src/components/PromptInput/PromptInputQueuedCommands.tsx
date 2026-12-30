@@ -9,11 +9,13 @@ import { isQueuedCommandVisible } from '../../utils/messageQueueManager.js';
 import { createUserMessage } from '../../utils/messages.js';
 import { extractTextContent } from '../../utils/messages.js';
 
+import { UI_COLORS, fitDisplayWidth } from '../../utils/uiTheme.js';
+
 const MAX_VISIBLE_NOTIFICATIONS = 3;
-const USER_MESSAGE_BG = '#2e2f30';
-const USER_MESSAGE_FG = '#f0f0ea';
-const NOTIFICATION_BG = '#20262c';
-const NOTIFICATION_FG = '#d7e3ef';
+const USER_MESSAGE_BG = UI_COLORS.surfaceUser;
+const USER_MESSAGE_FG = UI_COLORS.surfaceUserText;
+const NOTIFICATION_BG = UI_COLORS.surfaceNotification;
+const NOTIFICATION_FG = UI_COLORS.surfaceNotificationText;
 const SUMMARY_RE = new RegExp(
 	`<${SUMMARY_TAG}>([\\s\\S]*?)</${SUMMARY_TAG}>`
 );
@@ -78,11 +80,7 @@ function processQueuedCommands(
 }
 
 function truncateDisplay(text: string, width: number): string {
-	if (text.length <= width) {
-		return text;
-	}
-
-	return `${text.slice(0, Math.max(0, width - 1))}...`;
+	return fitDisplayWidth(text, width);
 }
 
 function parseTaskNotification(value: string): {
@@ -175,12 +173,12 @@ function PromptInputQueuedCommandsImpl({
 								backgroundColor={NOTIFICATION_BG}
 								wrap="truncate-end"
 							>
-								{`↳ ${truncateDisplay(
+								{` ↳ ${truncateDisplay(
 									item.summary,
 									Math.max(12, width - 10)
-								)}`}
+								)} `}
 							</Text>
-							<Text color="gray">{`status: ${item.status}`}</Text>
+							<Text color={UI_COLORS.textMuted}>{`  status: ${item.status}`}</Text>
 						</Box>
 					) : (
 						<Box
@@ -192,10 +190,10 @@ function PromptInputQueuedCommandsImpl({
 								backgroundColor={USER_MESSAGE_BG}
 								wrap="truncate-end"
 							>
-								{`> ${truncateDisplay(
+								{` › ${truncateDisplay(
 									item.text || '[empty command]',
 									Math.max(12, width - 10)
-								)}`}
+								)} `}
 							</Text>
 						</Box>
 					)}

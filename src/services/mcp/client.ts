@@ -5,10 +5,8 @@ import type {
 } from '@anthropic-ai/sdk/resources/index.mjs'
 import { ToolCallProgress } from 'src/Tool.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import {
-  SSEClientTransport,
-  type SSEClientTransportOptions,
-} from '@modelcontextprotocol/sdk/client/sse.js'
+import { createRemoteTransport, needsAuthentication } from './transport.js'
+import type { Transport as SdkTransport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { memoize } from 'lodash'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { createAbortController } from 'src/utils/abortController'
@@ -26,17 +24,11 @@ import {
   type ElicitResult,
   ErrorCode,
   type JSONRPCMessage,
-  type ListPromptsResult,
-  ListPromptsResultSchema,
-  ListResourcesResultSchema,
   ListRootsRequestSchema,
-  type ListToolsResult,
-  ListToolsResultSchema,
   McpError,
   type PromptMessage,
   type ResourceLink,
 } from '@modelcontextprotocol/sdk/types.js'
-import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js'
 import type {
   ConnectedMCPServer,
   MCPServerConnection,
@@ -64,7 +56,8 @@ import { subprocessEnv } from 'src/utils/subprocessEnv.js'
 import zipObject from 'lodash/zipObject.js'
 import { Tool } from 'src/Tool.js'
 import { Command } from 'src/types/command.js'
-import { getAllMcpConfigs } from './config.js'
+import { resourceTools } from '../../tools/MCPTool/connectionTools.js'
+import { getAllMcpConfigs, isMcpServerDisabled } from './config.js'
 import { count } from 'src/utils/array.js'
 import { getBinaryBlobSavedMessage, getFormatDescription, getLargeOutputInstructions, persistBinaryContent } from 'src/utils/mcpOutputStorage.js'
 import { maybeResizeAndDownsampleImageBuffer } from 'src/utils/imageResizer.js'
@@ -208,21 +201,10 @@ export const connectToServer = memoize(
       | { connect(t: Transport): Promise<void>; close(): Promise<void> }
       | undefined
     try {
-        let transport:any
-        if (serverRef.type === 'sse-ide') {//ide插件  目前只支持sse-ide
-            logMCPDebug(name, `Setting up SSE-IDE transport to ${serverRef.url}`)
-            // IDE servers don't need authentication
-            
-            const transportOptions: SSEClientTransportOptions = {}//无代理 
-
-            transport = new SSEClientTransport(
-            new URL(serverRef.url),
-            Object.keys(transportOptions).length > 0
-                ? transportOptions
-                : undefined,
-            )
-        }
-        else if (
+      let transport: SdkTransport
+      if ('url' in serverRef) {
+        transport = await createRemoteTransport(name, serverRef)
+      } else if (
         (serverRef as ScopedMcpServerConfig).type === 'stdio' ||
         !(serverRef as ScopedMcpServerConfig).type
       ) 
@@ -323,9 +305,7 @@ export const connectToServer = memoize(
             inProcessServer.close().catch(() => {})
           }
           transport.close().catch(() => {})
-          reject(
-
-          )
+          reject(new Error(`MCP server ${name} timed out after ${elapsed}ms`))
         }, getConnectionTimeoutMs())
 
         // Clean up timeout if connect resolves or rejects
@@ -413,8 +393,6 @@ export const connectToServer = memoize(
       }
 
       // Enhanced connection drop detection and logging for all transport types
-      const connectionStartTime = Date.now()
-      let hasErrorOccurred = false
 
       // Store original handlers
       const originalOnerror = client.onerror
@@ -436,7 +414,7 @@ export const connectToServer = memoize(
       // handler below (which clears the memo cache so the next call reconnects).
       // Calling client.onclose?.() directly would only clear the cache — pending
       // tool calls would stay hung.
-      const closeTransportAndRejectPending = (reason: string) => {
+      const closeTransportAndRejectPending = () => {
         if (hasTriggeredClose) return
         hasTriggeredClose = true
         void client.close().catch(e => {
@@ -462,11 +440,15 @@ export const connectToServer = memoize(
 
       // Enhanced error handler with detailed logging
       client.onerror = (error: Error) => {
-        const uptime = Date.now() - connectionStartTime
-        hasErrorOccurred = true
         const transportType = serverRef.type || 'stdio'
 
-        // Log the connection drop with context
+        if (transportType !== 'stdio' && isTerminalConnectionError(error.message)) {
+          if (++consecutiveConnectionErrors >= MAX_ERRORS_BEFORE_RECONNECT) {
+            closeTransportAndRejectPending()
+          }
+        } else {
+          consecutiveConnectionErrors = 0
+        }
 
         // Log specific error details for debugging
         if (error.message) {
@@ -510,23 +492,19 @@ export const connectToServer = memoize(
         }
       }
 
+      let cleanupUnregister: (() => void) | undefined
       // Enhanced close handler with connection drop context
       client.onclose = () => {
-        const uptime = Date.now() - connectionStartTime
-        const transportType = serverRef.type ?? 'unknown'
-
-
+        cleanupUnregister?.()
         // Clear the memoization cache so next operation reconnects
         const key = getServerCacheKey(name, serverRef)
 
         // Also clear fetch caches (keyed by server name). Reconnection
         // creates a new connection object; without clearing, the next
         // fetch would return stale tools/resources from the old connection.
-        // fetchToolsForClient.cache.delete(name)
-        // fetchResourcesForClient.cache.delete(name)
-        // fetchCommandsForClient.cache.delete(name)
-
-
+        fetchToolsForClient.cache.delete(name)
+        fetchResourcesForClient.cache.delete(name)
+        fetchCommandsForClient.cache.delete(name)
         connectToServer.cache.delete(key)
         logMCPDebug(name, `Cleared connection cache for reconnection`)
 
@@ -703,7 +681,7 @@ export const connectToServer = memoize(
 
       // Register cleanup for all transport types - even network transports might need cleanup
       // This ensures all MCP servers get properly terminated, not just stdio ones
-      const cleanupUnregister = registerCleanup(cleanup)
+      cleanupUnregister = registerCleanup(cleanup)
 
       // Create the wrapped cleanup that includes unregistering
       const wrappedCleanup = async () => {
@@ -729,6 +707,9 @@ export const connectToServer = memoize(
     
       if (inProcessServer) {
         inProcessServer.close().catch(() => {})
+      }
+      if (needsAuthentication(error) && (serverRef.type === 'http' || serverRef.type === 'sse')) {
+        return { name, type: 'needs-auth' as const, config: serverRef }
       }
       return {
         name,
@@ -817,9 +798,10 @@ export async function clearServerCache(
   const key = getServerCacheKey(name, serverRef)
 
   try {
-    const wrappedClient = await connectToServer(name, serverRef)
+    const wrappedClient = await connectToServer.cache.get(key)
 
-    if (wrappedClient.type === 'connected') {
+    if (wrappedClient?.type === 'connected') {
+      wrappedClient.client.onclose = undefined
       await wrappedClient.cleanup()
     }
   } catch {
@@ -829,9 +811,9 @@ export async function clearServerCache(
   // Clear from cache (both connection and fetch caches so reconnect
   // fetches fresh tools/resources/commands instead of stale ones)
   connectToServer.cache.delete(key)
-//   fetchToolsForClient.cache.delete(name)
-//   fetchResourcesForClient.cache.delete(name)
-//   fetchCommandsForClient.cache.delete(name)
+  fetchToolsForClient.cache.delete(name)
+  fetchResourcesForClient.cache.delete(name)
+  fetchCommandsForClient.cache.delete(name)
 }
 
 function isLocalMcpServer(config: ScopedMcpServerConfig): boolean {
@@ -917,9 +899,7 @@ async function callMCPTool({
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeoutId = setTimeout(
         (reject, name, tool, timeoutMs) => {
-          reject(
-            
-          )
+          reject(new Error(`MCP tool ${name}/${tool} timed out after ${timeoutMs}ms`))
         },
         timeoutMs,
         reject,
@@ -1030,8 +1010,7 @@ async function callMCPTool({
     // Check for 401 errors indicating expired/invalid OAuth tokens
     // The MCP SDK's StreamableHTTPError has a `code` property with the HTTP status
     if (e instanceof Error) {
-      const errorCode = 'code' in e ? (e.code as number | undefined) : undefined
-      if (errorCode === 401 || e instanceof UnauthorizedError) {
+      if (needsAuthentication(e)) {
         logMCPDebug(
           name,
           `Tool call returned 401 Unauthorized - token may have expired`,
@@ -1396,15 +1375,11 @@ export async function getMcpToolsCommandsAndResources(
   // never generate HTTP connections or flow through batch processing
   const configEntries: typeof allConfigEntries = []
   for (const entry of allConfigEntries) {
-    // if (isMcpServerDisabled(entry[0])) {
-    //   onConnectionAttempt({
-    //     client: { name: entry[0], type: 'disabled', config: entry[1] },
-    //     tools: [],
-    //     commands: [],
-    //   })
-    // } else {
+    if (isMcpServerDisabled(entry[0])) {
+      onConnectionAttempt({ client: { name: entry[0], type: 'disabled', config: entry[1] }, tools: [], commands: [] })
+    } else {
       configEntries.push(entry)
-    // }
+    }
   }
 
   // Calculate transport counts for logging
@@ -1438,85 +1413,18 @@ export async function getMcpToolsCommandsAndResources(
     ScopedMcpServerConfig,
   ]): Promise<void> => {
     try {
-      // Check if server is disabled - if so, just add it to state without connecting
-      // if (isMcpServerDisabled(name)) {
-      //   onConnectionAttempt({
-      //     client: {
-      //       name,
-      //       type: 'disabled',
-      //       config,
-      //     },
-      //     tools: [],
-      //     commands: [],
-      //   })
-      //   return
-      // }
-
-      // Skip connection for servers that recently returned 401 (15min TTL),
-      // or that we have probed before but hold no token for. The second
-      // check closes the gap the TTL leaves open: without it, every 15min
-      // we re-probe servers that cannot succeed until the user runs /mcp.
-      // Each probe is a network round-trip for connect-401 plus OAuth
-      // discovery, and print mode awaits the whole batch (main.tsx:3503).
-      // if (
-      //   (
-      //     config.type === 'http' ||
-      //     config.type === 'sse') &&
-      //   ((await isMcpAuthCached(name)) ||
-      //     ((config.type === 'http' || config.type === 'sse') &&
-      //       hasMcpDiscoveryButNoToken(name, config)))
-      // ) {
-      //   logMCPDebug(name, `Skipping connection (cached needs-auth)`)
-      //   onConnectionAttempt({
-      //     client: { name, type: 'needs-auth' as const, config },
-      //     tools: [createMcpAuthTool(name, config)],
-      //     commands: [],
-      //   })
-      //   return
-      // }
-
       const client = await connectToServer(name, config, serverStats)
 
       if (client.type !== 'connected') {
-        // onConnectionAttempt({
-        //   client,
-        //   tools:
-        //     client.type === 'needs-auth'
-        //       ? [createMcpAuthTool(name, config)]
-        //       : [],
-        //   commands: [],
-        // })
+        onConnectionAttempt({ client, tools: [], commands: [], resources: [] })
         return
       }
 
       const supportsResources = !!client.capabilities?.resources
 
-      const [tools, mcpCommands, mcpSkills, resources] = await Promise.all([
-        fetchToolsForClient(client),
-        fetchCommandsForClient(client),
-        // Discover skills from skill:// resources
-         Promise.resolve([]),
-        // Fetch resources if supported
-        supportsResources
-          ? fetchResourcesForClient(client)
-          : Promise.resolve([]),
-      ])
-      const commands = [...mcpCommands, ...mcpSkills]
-
-      // If this server resources and we haven't added resource tools yet,
-      // include our resource tools with this client's tools
-      const resourceTools: Tool[] = []
-      if (supportsResources && !resourceToolsAdded) {
-        resourceToolsAdded = true
-        // resourceTools.push(ListMcpResourcesTool, ReadMcpResourceTool)
-      }
-
-      onConnectionAttempt({
-        client,
-        tools: [...tools, ...resourceTools],
-        commands,
-        resources: resources.length > 0 ? resources : undefined,
-      })
+      const includeResources = supportsResources && !resourceToolsAdded
+      if (includeResources) resourceToolsAdded = true
+      onConnectionAttempt(await discoverServer(client, includeResources))
     } catch (error) {
       // Handle errors gracefully - connection might have closed during fetch
       logMCPError(
@@ -1562,6 +1470,22 @@ async function processBatched<T>(
 ): Promise<void> {
   await pMap(items, processor, { concurrency })//同时处理的最大任务数（并发控制）并发池执行p-map
 }
+async function appendPages<K extends string, T>(
+  first: Record<K,T[]> & {nextCursor?: string},
+  load: (cursor:string)=>Promise<Record<K,T[]> & {nextCursor?: string}>,
+  key: K,
+) {
+  let cursor = first.nextCursor
+  const seen = new Set<string>()
+  while (cursor !== undefined) {
+    if (seen.has(cursor) || seen.size >= 100) throw Error('Invalid MCP pagination')
+    seen.add(cursor)
+    const page = await load(cursor)
+    first[key].push(...page[key])
+    cursor = page.nextCursor
+  }
+}
+
 export const fetchToolsForClient = memoizeWithLRU(//客户端抓取工具
   async (client: MCPServerConnection): Promise<Tool[]> => {
     if (client.type !== 'connected') return []
@@ -1575,10 +1499,8 @@ export const fetchToolsForClient = memoizeWithLRU(//客户端抓取工具
         return []
       }
 
-      const result = (await client.client.request(
-        { method: 'tools/list' },//请求tools/list
-        ListToolsResultSchema,
-      )) as ListToolsResult
+      const result = await client.client.listTools()
+      await appendPages(result, cursor => client.client.listTools({cursor}), 'tools')
 
       logMCPDebug(
         client.name,
@@ -1669,7 +1591,7 @@ export const fetchToolsForClient = memoizeWithLRU(//客户端抓取工具
               parentMessage,
               onProgress?: ToolCallProgress<MCPProgress>,
             ) {
-              const toolUseId = extractToolUseId(parentMessage!)
+              const toolUseId = parentMessage ? extractToolUseId(parentMessage) : undefined
               const meta = toolUseId
                 ? { 'claudecode/toolUseId': toolUseId }
                 : {}
@@ -1753,6 +1675,9 @@ export const fetchToolsForClient = memoizeWithLRU(//客户端抓取工具
                     continue
                   }
 
+                  if (error instanceof McpAuthError) {
+                    client.onAuthRequired?.()
+                  }
                   // Emit progress when tool fails
                   if (onProgress && toolUseId) {
                     onProgress({
@@ -1801,10 +1726,8 @@ export const fetchResourcesForClient = memoizeWithLRU(//拉取资源
         return []
       }
 
-      const result = await client.client.request(
-        { method: 'resources/list' },
-        ListResourcesResultSchema,
-      )
+      const result = await client.client.listResources()
+      await appendPages(result, cursor => client.client.listResources({cursor}), 'resources')
 
       if (!result.resources) return []
 
@@ -1834,10 +1757,8 @@ export const fetchCommandsForClient = memoizeWithLRU(
       }
 
       // 向客户请求提示列表
-      const result = (await client.client.request(//每个 prompt 会被转换成一个本地 Command，名字长这样： 
-        { method: 'prompts/list' },
-        ListPromptsResultSchema,
-      )) as ListPromptsResult
+      const result = await client.client.listPrompts()
+      await appendPages(result, cursor => client.client.listPrompts({cursor}), 'prompts')
 
       if (!result.prompts) return []
 
@@ -2151,6 +2072,17 @@ export async function callMCPToolWithUrlElicitationRetry({//处理MCP（Model Co
  * @param config Server configuration
  * @returns Object containing the client connection and its resources
  */
+async function discoverServer(client: MCPServerConnection, includeResources: boolean) {
+  if (client.type !== 'connected') return {client, tools: [], commands: [], resources: []}
+  const [tools, commands, resources] = await Promise.all([
+    fetchToolsForClient(client), fetchCommandsForClient(client), fetchResourcesForClient(client),
+  ])
+  return {
+    client, commands, resources,
+    tools: includeResources && client.capabilities.resources ? [...tools, ...resourceTools] : tools,
+  }
+}
+
 export async function reconnectMcpServerImpl(
   name: string,
   config: ScopedMcpServerConfig,
@@ -2171,34 +2103,7 @@ export async function reconnectMcpServerImpl(
     await clearServerCache(name, config)
     const client = await connectToServer(name, config)
 
-    if (client.type !== 'connected') {
-      return {
-        client,
-        tools: [],
-        commands: [],
-      }
-    }
-
-
-
-    const supportsResources = !!client.capabilities?.resources
-
-    const [tools, mcpCommands,  resources] = await Promise.all([
-      fetchToolsForClient(client),
-      fetchCommandsForClient(client),
-      supportsResources ? fetchResourcesForClient(client) : Promise.resolve([]),
-    ])
-    const commands = [...mcpCommands]
-
-    // Check if we need to add resource tools
-    const resourceTools: Tool[] = []
-
-    return {
-      client,
-      tools: [...tools, ...resourceTools],
-      commands,
-      resources: resources.length > 0 ? resources : undefined,
-    }
+    return await discoverServer(client, true)
   } catch (error) {
     // Handle errors gracefully - connection might have closed during fetch
     logMCPError(name, `Error during reconnection: ${errorMessage(error)}`)

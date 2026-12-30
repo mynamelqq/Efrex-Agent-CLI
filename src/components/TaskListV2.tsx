@@ -2,6 +2,7 @@ import figures from 'figures';
 import * as React from 'react';
 import { Box, Text, useWindowSize } from '../ink.js';
 import type { Task } from '../utils/tasks.js';
+import { UI_COLORS, fitDisplayWidth } from '../utils/uiTheme.js';
 
 type Props = {
 	tasks: Task[];
@@ -19,7 +20,7 @@ function byIdAsc(a: Task, b: Task): number {
 }
 
 function truncate(value: string, width: number): string {
-	return value.length > width ? `${value.slice(0, Math.max(1, width - 1))}…` : value;
+	return fitDisplayWidth(value, width);
 }
 
 function displaySubject(subject: string): string {
@@ -92,8 +93,11 @@ export default function TaskListV2({ tasks, isStandalone = false }: Props) {
 	return (
 		<Box flexDirection="column" marginTop={isStandalone ? 1 : 0} marginLeft={isStandalone ? 2 : 0}>
 			{isStandalone ? (
-				<Text dimColor>
-					<Text bold>{tasks.length}</Text> tasks ({count('completed')} done, {count('in_progress')} in progress, {count('pending')} open)
+				<Text color={UI_COLORS.textMuted}>
+					<Text color={UI_COLORS.textPrimary} bold>
+						{tasks.length}
+					</Text>{' '}
+					tasks · {count('completed')} done · {count('in_progress')} active · {count('pending')} open
 				</Text>
 			) : null}
 			{visible.map(task => {
@@ -106,49 +110,59 @@ export default function TaskListV2({ tasks, isStandalone = false }: Props) {
 					: completed
 						? figures.tick
 						: active
-							? '◉'
+							? '●'
 							: '○';
 				const statusLabel = blocked
-					? 'Blocked'
+					? 'blocked'
 					: completed
-						? 'Completed'
+						? 'done'
 						: active
-							? 'Running'
-							: 'Pending';
+							? 'running'
+							: 'pending';
 				const statusColor = blocked
-					? 'yellow'
+					? UI_COLORS.warning
 					: completed
-						? 'green'
+						? UI_COLORS.success
 						: active
-							? 'cyan'
-							: 'ansi:blackBright';
+							? UI_COLORS.accent
+							: UI_COLORS.textMuted;
 				return (
 					<Box key={task.id} flexDirection="column">
 						<Box>
 							<Text color={statusColor}>{icon} </Text>
 							<Text
+								color={
+									active
+										? UI_COLORS.textPrimary
+										: completed || blocked
+											? UI_COLORS.textMuted
+											: UI_COLORS.textSecondary
+								}
 								bold={active}
-								dimColor={completed || blocked}
 								strikethrough={completed}
+								wrap="truncate-end"
 							>
-								{truncate(displaySubject(task.subject), Math.max(18, columns - 28))}
+								{truncate(displaySubject(task.subject), Math.max(16, columns - 22))}
 							</Text>
-							<Text color={statusColor}>  {statusLabel}</Text>
+							<Text color={statusColor}>{'  '}{statusLabel}</Text>
 						</Box>
 						{active && task.activeForm ? (
-							<Text color="cyan">   {task.activeForm}…</Text>
+							<Text color={UI_COLORS.brandSoft} wrap="truncate-end">
+								{'  '}
+								{truncate(task.activeForm, Math.max(16, columns - 12))}…
+							</Text>
 						) : null}
 						{blocked ? (
-							<Text color="yellow">
-								   等待 {blockers.map(id => `#${id}`).join(', ')} 完成
+							<Text color={UI_COLORS.warning} wrap="truncate-end">
+								{'  '}等待 {blockers.map(id => `#${id}`).join(', ')} 完成
 							</Text>
 						) : null}
 					</Box>
 				);
 			})}
 			{hidden.length > 0 ? (
-				<Text dimColor>
-					… +{hidden.filter(task => task.status === 'in_progress').length} in progress, {hidden.filter(task => task.status === 'pending').length} pending, {hidden.filter(task => task.status === 'completed').length} completed
+				<Text color={UI_COLORS.textMuted}>
+					… +{hidden.filter(task => task.status === 'in_progress').length} active, {hidden.filter(task => task.status === 'pending').length} pending, {hidden.filter(task => task.status === 'completed').length} done
 				</Text>
 			) : null}
 		</Box>

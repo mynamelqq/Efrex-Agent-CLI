@@ -118,7 +118,7 @@ export function AskUserQuestionPermissionRequest({
 				answers={state.answers}
 				isReview={isInSubmitView}
 			/>
-			<Text color="#7f8999">{'─'.repeat(contentWidth)}</Text>
+			<Text color="#374151">{'─'.repeat(contentWidth)}</Text>
 			<Box flexDirection="column" minHeight={bodyHeight}>
 				{currentQuestion ? (
 					<QuestionView

@@ -1,6 +1,6 @@
 
 import { CanUseToolFn } from '../hooks/useCanUseTool.js';
-import { Message } from '../package/message.js';
+import type { Message, UserMessage } from '../package/message.js';
 import { SettingSource } from '../utils/settings/constants.js';
 import { EffortValue } from '../utils/effort.js';
 import { ContentBlockParam } from '@anthropic-ai/sdk/resources';
@@ -54,6 +54,7 @@ export type PromptCommand = {//skill
 }
 
 export type LocalJSXCommandContext = ToolUseContext & {
+  restoreConversation: (message: UserMessage) => void
   canUseTool?: CanUseToolFn
   setMessages: (updater: (prev: Message[]) => Message[]) => void
   onChangeAPIKey: () => void

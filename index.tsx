@@ -68,6 +68,12 @@ function StartupGate({
 	let root!: Root;
 	
 	const rawArgs = process.argv.slice(2);
+	if (rawArgs[0] === 'mcp') {
+		enableConfigs();
+		const { runMcpCommand } = await import('./src/commands/mcp/cli.js');
+		await runMcpCommand(rawArgs.slice(1));
+		return;
+	}
 	const args = rawArgs.filter(arg => arg !== '--');
 	const hasContinue =
 		args.includes('--continue') ||

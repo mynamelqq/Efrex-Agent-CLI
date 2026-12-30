@@ -1,3 +1,5 @@
+import { authorizeMcp } from '../../services/mcp/authorize.js';
+import { McpOAuthProvider } from '../../services/mcp/oauthProvider.js';
 import figures from 'figures';
 import React from 'react';
 import type { CommandResultDisplay } from '../../commands.js';
@@ -9,6 +11,7 @@ import {
 } from '../../services/mcp/MCPConnectionManager.js';
 import { describeMcpConfigFilePath, filterToolsByServer } from '../../services/mcp/utils.js';
 import type { Tool } from '../../Tool.js';
+import { UI_COLORS } from '../../utils/uiTheme.js';
 import { MCPListPanel } from './MCPListPanel.js';
 import type { MCPViewState, ServerInfo } from './types.js';
 
@@ -34,20 +37,31 @@ function MCPServerDetail({
   const toggleMcpServer = useMcpToggleEnabled();
   const [selectedIndex, setSelectedIndex] = React.useState(0);
   const [pendingAction, setPendingAction] = React.useState<
-    'reconnect' | 'enable' | 'disable' | null
+    'authorize' | 'logout' | 'reconnect' | 'enable' | 'disable' | null
   >(null);
   const [actionMessage, setActionMessage] = React.useState<string | null>(null);
 
+  const authorization = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => authorization.current?.abort(), []);
   const menuOptions = React.useMemo(() => {
     const options: Array<{
       label: string;
-      value: 'tools' | 'reconnect' | 'toggle';
+      value: 'authorize' | 'logout' | 'tools' | 'reconnect' | 'toggle';
     }> = [];
 
     if (server.client.type !== 'disabled' && tools.length > 0) {
       options.push({ label: `View tools (${tools.length})`, value: 'tools' });
     }
     if (server.client.type !== 'disabled') {
+      const config = server.config;
+      if (config.type === 'http' || config.type === 'sse') {
+        if (server.client.type === 'needs-auth' || server.client.type === 'failed') {
+          options.push({label: 'Authenticate in browser', value: 'authorize'});
+        }
+        if (new McpOAuthProvider(server.name, config).tokens()) {
+          options.push({label: 'Clear saved OAuth login', value: 'logout'});
+        }
+      }
       options.push({ label: 'Reconnect', value: 'reconnect' });
     }
     options.push({
@@ -56,7 +70,7 @@ function MCPServerDetail({
     });
 
     return options;
-  }, [server.client.type, tools.length]);
+  }, [server.client, server.config, server.name, tools.length]);
 
   React.useEffect(() => {
     setSelectedIndex(index => Math.min(index, menuOptions.length - 1));
@@ -72,9 +86,18 @@ function MCPServerDetail({
       return;
     }
 
-    if (option.value === 'reconnect') {
-      setPendingAction('reconnect');
+    if (option.value !== 'toggle') {
+      setPendingAction(option.value);
       try {
+        if (option.value === 'authorize') {
+          authorization.current = new AbortController();
+          await authorizeMcp(server.name, server.config, authorization.current.signal);
+        } else if (option.value === 'logout') {
+          const config = server.config;
+          if (config.type === 'http' || config.type === 'sse') {
+            new McpOAuthProvider(server.name, config).invalidateCredentials('all');
+          }
+        }
         const result = await reconnectMcpServer(server.name);
         setActionMessage(
           result.client.type === 'connected'
@@ -83,9 +106,10 @@ function MCPServerDetail({
         );
       } catch (error) {
         setActionMessage(
-          `${figures.cross} Reconnect failed: ${error instanceof Error ? error.message : String(error)}`,
+          `${figures.cross} Connection failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       } finally {
+        authorization.current = null;
         setPendingAction(null);
       }
       return;
@@ -111,12 +135,16 @@ function MCPServerDetail({
     reconnectMcpServer,
     selectedIndex,
     server.client.type,
+    server.config,
     server.name,
     toggleMcpServer,
   ]);
 
   useInput((input, key) => {
-    if (pendingAction) return;
+    if (pendingAction) {
+      if (key.escape || (key.ctrl && input === 'c')) authorization.current?.abort();
+      return;
+    }
 
     if (key.upArrow || input === 'k') {
       setSelectedIndex(index =>
@@ -153,8 +181,8 @@ function MCPServerDetail({
 
   return (
     <Box flexDirection="column" minHeight={10} paddingX={1}>
-      <Box borderStyle="round" borderColor="#B784FF" paddingX={1}>
-        <Text bold color="#D9A6FF">
+      <Box borderStyle="round" borderColor={UI_COLORS.border} paddingX={1}>
+        <Text bold color={UI_COLORS.textPrimary}>
           {server.name} MCP server
         </Text>
       </Box>
@@ -183,11 +211,11 @@ function MCPServerDetail({
             {server.client.error}
           </Text>
         )}
-        <Box flexDirection="column" marginTop={1} minHeight={3}>
+        <Box flexDirection="column" marginTop={1} minHeight={5}>
           {pendingAction ? (
             <Text color="ansi:yellowBright">
               {figures.ellipsis}{' '}
-              {pendingAction === 'reconnect'
+              {pendingAction === 'authorize' ? 'Waiting for browser authorization (Esc to cancel)' : pendingAction === 'logout' ? 'Clearing login...' : pendingAction === 'reconnect'
                 ? `Reconnecting ${server.name}...`
                 : `${pendingAction === 'enable' ? 'Enabling' : 'Disabling'} ${server.name}...`}
             </Text>
@@ -285,11 +313,11 @@ function MCPToolList({
 
   return (
     <Box flexDirection="column" minHeight={10} paddingX={1}>
-      <Box borderStyle="round" borderColor="#B784FF" paddingX={1}>
-        <Text bold color="#D9A6FF">
+      <Box borderStyle="round" borderColor={UI_COLORS.border} paddingX={1}>
+        <Text bold color={UI_COLORS.textPrimary}>
           Tools for {server.name}
         </Text>
-        <Text color="ansi:blackBright"> · {tools.length}</Text>
+        <Text color={UI_COLORS.textMuted}> · {tools.length}</Text>
       </Box>
       <Box flexDirection="column" paddingX={1} paddingTop={1}>
         {tools.length === 0 ? (
@@ -364,11 +392,11 @@ function MCPToolDetail({
 
   return (
     <Box flexDirection="column" minHeight={10} paddingX={1}>
-      <Box borderStyle="round" borderColor="#B784FF" paddingX={1}>
-        <Text bold color="#D9A6FF">
+      <Box borderStyle="round" borderColor={UI_COLORS.border} paddingX={1}>
+        <Text bold color={UI_COLORS.textPrimary}>
           {getToolDisplayName(tool)}
         </Text>
-        <Text color="ansi:blackBright"> · {server.name}</Text>
+        <Text color={UI_COLORS.textMuted}> · {server.name}</Text>
       </Box>
       <Box flexDirection="column" paddingX={1} paddingTop={1}>
         <Text>

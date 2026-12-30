@@ -4,6 +4,7 @@ import type { Tools } from '../../Tool.js';
 import type { CollapsedReadSearchGroup } from '../../types/message.js';
 import { getToolUseIdsFromCollapsedGroup } from '../../utils/collapseReadSearch.js';
 import { getDisplayPath } from '../../utils/file.js';
+import { UI_COLORS } from '../../utils/uiTheme.js';
 import { useSelectedMessageBg } from '../messageActions.js';
 
 const MIN_HINT_DISPLAY_MS = 700;
@@ -36,16 +37,16 @@ function useMinDisplayTime<T>(value: T, minMs: number): T {
 
 function ToolUseLoader({ active, error }: { active: boolean; error: boolean }): React.ReactNode {
 	return (
-		<Box minWidth={2}>
-			<Text color={error ? 'redBright' : active ? 'cyanBright' : 'green'}>
-				{active ? '• ' : error ? '● ' : '✓ '}
+		<Box minWidth={3}>
+			<Text color={error ? UI_COLORS.error : active ? UI_COLORS.accent : UI_COLORS.success}>
+				{active ? '•  ' : error ? '✗  ' : '✓  '}
 			</Text>
 		</Box>
 	);
 }
 
 function CtrlOToExpand(): React.ReactNode {
-	return <Text dimColor>(Ctrl+O to expand)</Text>;
+	return <Text color={UI_COLORS.textMuted}>(Ctrl+O)</Text>;
 }
 
 function getToolUseBlocks(message: CollapsedReadSearchGroup): Array<{
@@ -171,7 +172,13 @@ export function CollapsedReadSearchContent({
 	const taskActivities = getTaskActivityRows(message);
 	const createActivities = taskActivities.filter(activity => activity.kind === 'create');
 	const updateActivities = taskActivities.filter(activity => activity.kind === 'update');
-	const visibleTaskActivities = [
+	const visibleTaskActivities: Array<{
+		id: string;
+		text: string;
+		detail?: string;
+		error: boolean;
+		active: boolean;
+	}> = [
 		...(createActivities.length > 1
 			? [{
 					id: `task-create-summary-${createActivities.map(activity => activity.id).join('-')}`,
@@ -250,15 +257,15 @@ export function CollapsedReadSearchContent({
 			{normalizedSummary ? (
 				<Box flexDirection="row">
 					<ToolUseLoader active={active} error={hasError} />
-					<Text dimColor={!active}>
+					<Text color={active ? UI_COLORS.textPrimary : UI_COLORS.textSecondary}>
 						{normalizedSummary}{active ? '… ' : ' '}<CtrlOToExpand />
 					</Text>
 				</Box>
 			) : null}
 			{active && hint ? (
 				<Box flexDirection="row">
-					<Box width={5} flexShrink={0}><Text dimColor>{'  ⎿  '}</Text></Box>
-					<Box flexDirection="column" flexGrow={1}><Text dimColor>{hint}</Text></Box>
+					<Box width={5} flexShrink={0}><Text color={UI_COLORS.textMuted}>{'  ⎿  '}</Text></Box>
+					<Box flexDirection="column" flexGrow={1}><Text color={UI_COLORS.textMuted} wrap="truncate-end">{hint}</Text></Box>
 				</Box>
 			) : null}
 		</Box>

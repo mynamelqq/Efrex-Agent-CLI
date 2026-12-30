@@ -21,14 +21,14 @@ import { IdeStatusIndicator } from './IdeStatusIndicator.js';
 import type { IDESelection } from '../hooks/useIdeSelection.js';
 import type { MCPServerConnection } from '../services/mcp/types.js';
 
-const FOCUSED_INPUT_CURSOR_BG = '#f7f7f3';
-const FOCUSED_INPUT_CURSOR_FG = '#141414';
-const BLURRED_INPUT_CURSOR_BG = '#3a3a35';
-const BLURRED_INPUT_CURSOR_FG = '#f0f0ea';
+const FOCUSED_INPUT_CURSOR_BG = '#E5E7EB';
+const FOCUSED_INPUT_CURSOR_FG = '#111827';
+const BLURRED_INPUT_CURSOR_BG = '#374151';
+const BLURRED_INPUT_CURSOR_FG = '#E5E7EB';
 const PASTE_TOKEN_PATTERN =
 	/\[(?:Pasted text #\d+(?: \+\d+ lines)?|Image #\d+)\]/g;
-const PASTE_TOKEN_COLOR = '#f79aff';
-const PASTE_TOKEN_BG = '#16324a';
+const PASTE_TOKEN_COLOR = '#7DD3FC';
+const PASTE_TOKEN_BG = '#1E293B';
 
 function normalizeBangModeInput(
 	nextValue: string,

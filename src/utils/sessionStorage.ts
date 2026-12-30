@@ -1710,7 +1710,7 @@ function appendEntryToFile(
 /**
  * Builds a filie history snapshot chain from the conversation
  */
-function buildFileHistorySnapshotChain(
+export function buildFileHistorySnapshotChain(
   fileHistorySnapshots: Map<UUID, FileHistorySnapshotMessage>,
   conversation: TranscriptMessage[],
 ): FileHistorySnapshot[] {

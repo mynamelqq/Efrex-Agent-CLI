@@ -135,6 +135,15 @@ export function checkReadPermissionForTool(
     }
   }
 
+  // Plan exploration is read-only. Keep path checks and explicit rules above it.
+  if (toolPermissionContext.mode === 'plan' && ['Read', 'Glob', 'Grep'].includes(tool.name)) {
+    return {
+      behavior: 'allow',
+      updatedInput: input,
+      decisionReason: { type: 'mode', mode: 'plan' },
+    }
+  }
+
   // 5. Edit access implies read access (but only if no read-specific deny/ask rules exist)
   // We check this after read-specific rules so that explicit read restrictions take precedence
   const editResult = checkWritePermissionForTool(

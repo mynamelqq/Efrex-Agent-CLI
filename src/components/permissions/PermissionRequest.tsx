@@ -11,6 +11,8 @@ import * as React from 'react';
 import { ASK_USER_QUESTION_TOOL_NAME } from 'src/tools/AskUserQuestionTool/prompt.js';
 import { basename } from 'path';
 import { Box, Text, useInput, useWindowSize } from '../../ink.js';
+import type { Color } from '../../ink/styles.js';
+import { UI_COLORS, fitDisplayWidth, horizontalRule } from '../../utils/uiTheme.js';
 
 import { stringWidth } from '../../ink/stringWidth.js';
 import { getCwd } from 'src/utils/cwd.js';
@@ -29,6 +31,7 @@ export type PermissionRequestProps<Input extends AnyObject = AnyObject> = {
 	verbose: boolean;
 	workerBadge?: unknown;
 	currentMessageCount?: number;
+	toolResultReady?: boolean;
 	planResultReady?: boolean;
 };
 
@@ -62,22 +65,7 @@ export type ToolUseConfirm<Input extends AnyObject = AnyObject> = {
 	recheckPermission(): Promise<void>;
 };
 
-type PermissionColor =
-	| 'ansi:blackBright'
-	| 'ansi:blue'
-	| 'ansi:blueBright'
-	| 'ansi:cyan'
-	| 'ansi:cyanBright'
-	| 'ansi:green'
-	| 'ansi:greenBright'
-	| 'ansi:magenta'
-	| 'ansi:magentaBright'
-	| 'ansi:red'
-	| 'ansi:redBright'
-	| 'ansi:white'
-	| 'ansi:whiteBright'
-	| 'ansi:yellow'
-	| 'ansi:yellowBright';
+type PermissionColor = Color;
 
 type ToolPresentation = {
 	toolLabel: string;
@@ -184,23 +172,7 @@ function getMcpToolIdentity(tool: Tool): {
 }
 
 function fitDisplay(text: string, width: number): string {
-	if (width <= 0) {
-		return '';
-	}
-
-	if (stringWidth(text) <= width) {
-		return text;
-	}
-
-	let next = '';
-	for (const char of Array.from(text)) {
-		if (stringWidth(`${next}...`) > width) {
-			break;
-		}
-		next += char;
-	}
-
-	return `${next}...`;
+	return fitDisplayWidth(text, width);
 }
 
 function isDangerousCommand(command: string): boolean {
@@ -433,32 +405,34 @@ export function FileMutationPermissionPanel({
 		toolUseConfirm.input,
 		toolUseConfirm.description
 	);
-	const panelWidth = Math.min(120, Math.max(60, columns - 4));
-	const contentWidth = Math.max(32, panelWidth - 6);
-	const divider = '─'.repeat(contentWidth);
+	const panelWidth = Math.min(116, Math.max(36, columns - 4));
+	const contentWidth = Math.max(24, panelWidth - 4);
+	const divider = horizontalRule(contentWidth);
 	const fileName = basename(presentation.primary) || presentation.primary;
 	const action = toolUseConfirm.tool.name === 'Write' ? 'Write' : 'Edit';
 	const titleText = `${action} ${fileName}`;
 	const pathText = getDisplayPath(presentation.primary);
+	const optionRows = Math.max(2, (options?.length ?? 3) + 1);
 
 	return (
 		<Box
 			flexDirection="column"
 			alignSelf="flex-start"
 			width={panelWidth}
+			paddingX={1}
 			marginTop={1}
 		>
-			<Text color={presentation.accent}>{divider}</Text>
+			<Text color={UI_COLORS.border}>{divider}</Text>
 			<Box flexDirection="row">
-				<Text color={presentation.accent} bold>
+				<Text color={UI_COLORS.warning} bold>
 					?{' '}
 				</Text>
-				<Text color="ansi:whiteBright">
+				<Text color={UI_COLORS.textPrimary} bold>
 					{fitDisplay(titleText, contentWidth - 2)}
 				</Text>
 			</Box>
 			{pathText !== fileName ? (
-				<Text color="ansi:blackBright">
+				<Text color={UI_COLORS.textMuted}>
 					{fitDisplay(pathText, contentWidth)}
 				</Text>
 			) : null}
@@ -470,9 +444,9 @@ export function FileMutationPermissionPanel({
 				showOmitted
 				compact
 			/>
-			<Box flexDirection="column" marginTop={1}>
+			<Box flexDirection="column" marginTop={1} minHeight={optionRows}>
 				{statusText ? (
-					<Text color="ansi:blackBright">
+					<Text color={UI_COLORS.accent}>
 						{fitDisplay(statusText, contentWidth)}
 					</Text>
 				) : (
@@ -482,12 +456,15 @@ export function FileMutationPermissionPanel({
 						return (
 							<Text
 								key={option.key}
-								color={selected ? option.color : 'ansi:blackBright'}
+								color={
+									selected
+										? option.color
+										: UI_COLORS.textSecondary
+								}
 								bold={selected}
-								inverse={selected}
 							>
 								{fitDisplay(
-									`${selected ? '›' : ' '}[${option.hotkey}] ${option.label}`,
+									`${selected ? '› ' : '  '}[${option.hotkey}] ${option.label}`,
 									contentWidth
 								)}
 							</Text>
@@ -495,9 +472,9 @@ export function FileMutationPermissionPanel({
 					})
 				)}
 				{statusText ? null : (
-					<Text color="ansi:blackBright">
+					<Text color={UI_COLORS.textMuted}>
 						{fitDisplay(
-							'Enter confirm · Esc cancel',
+							'↑/↓ select · Enter confirm · Esc cancel',
 							contentWidth
 						)}
 					</Text>
@@ -514,6 +491,7 @@ export function PermissionRequest({
 	onReject,
 	currentMessageCount,
 	onTrustSession,
+	toolResultReady,
 	planResultReady
 }: PermissionRequestProps): React.ReactNode {
 	if (
@@ -526,6 +504,7 @@ export function PermissionRequest({
 				toolUseContext={toolUseContext}
 				onDone={onDone}
 				onReject={onReject}
+				toolResultReady={toolResultReady}
 				planResultReady={planResultReady}
 				verbose={false}
 			/>
@@ -539,6 +518,7 @@ export function PermissionRequest({
 				onDone={onDone}
 				onReject={onReject}
 				onTrustSession={onTrustSession}
+				toolResultReady={toolResultReady}
 				verbose={false}
 				currentMessageCount={currentMessageCount}
 			/>
@@ -554,8 +534,9 @@ export function PermissionRequest({
 				toolUseConfirm={toolUseConfirm}
 				toolUseContext={toolUseContext}
 				onDone={onDone}
-			onReject={onReject}
-			onTrustSession={onTrustSession}
+				onReject={onReject}
+				onTrustSession={onTrustSession}
+				toolResultReady={toolResultReady}
 				verbose={false}
 				currentMessageCount={currentMessageCount}
 			/>
@@ -589,31 +570,58 @@ export function PermissionRequest({
 	const [selectedIndex, setSelectedIndex] = React.useState(
 		presentation.isDangerous ? 1 : 0
 	);
+	const [applyingLabel, setApplyingLabel] = React.useState<string | null>(null);
 	const didResolveRef = React.useRef(false);
+	const isFileMutationTool = isFileMutationToolName(toolUseConfirm.tool.name);
+	const abortSignal = toolUseContext.abortController.signal;
+
+	React.useEffect(() => {
+		if (!applyingLabel) {
+			return;
+		}
+		if (toolResultReady || abortSignal.aborted) {
+			onDone();
+			return;
+		}
+		const handleAbort = () => onDone();
+		abortSignal.addEventListener('abort', handleAbort, { once: true });
+		// For generic tools (e.g. network/MCP calls) release after a brief
+		// height-stabilizing frame so progress remains visible; file edits are
+		// synchronous and wait for toolResultReady.
+		const fallbackTimer = isFileMutationTool
+			? null
+			: setTimeout(onDone, 180);
+		return () => {
+			abortSignal.removeEventListener('abort', handleAbort);
+			if (fallbackTimer) {
+				clearTimeout(fallbackTimer);
+			}
+		};
+	}, [abortSignal, applyingLabel, isFileMutationTool, onDone, toolResultReady]);
 
 	const startResolution = React.useCallback(
-		(action: () => void | Promise<void>) => {
+		(label: string, action: () => void | Promise<void>) => {
 			if (didResolveRef.current) {
 				return;
 			}
 
 			didResolveRef.current = true;
-			onDone();
+			setApplyingLabel(label);
 			void Promise.resolve().then(action);
 		},
-		[onDone]
+		[]
 	);
 
 	const reject = React.useCallback(() => {
 		onReject();
-		void startResolution(() => {
+		startResolution('Cancelling…', () => {
 			toolUseConfirm.onReject();
 		});
 	}, [onReject, startResolution, toolUseConfirm]);
 
 	const allow = React.useCallback(
 		(permissionUpdates: PermissionUpdate[] = []) => {
-			void startResolution(() => {
+			startResolution('Applying…', () => {
 				toolUseConfirm.onAllow(
 					toolUseConfirm.input,
 					permissionUpdates
@@ -644,7 +652,7 @@ export function PermissionRequest({
 				key: 'a',
 				hotkey: 'A',
 				label: '允许这一次',
-				color: 'ansi:green',
+				color: UI_COLORS.success,
 				action: () => allow()
 			},
 			...(bypassAvailable
@@ -654,7 +662,7 @@ export function PermissionRequest({
 						hotkey: 'B',
 						label: '信任本次会话',
 						help: 'Allows later commands in this session without prompting.',
-						color: 'ansi:yellow' as const,
+						color: UI_COLORS.warning,
 						action: allowAllCommands
 					}
 				]
@@ -663,7 +671,7 @@ export function PermissionRequest({
 				key: 'd',
 				hotkey: 'D',
 				label: '不允许',
-				color: 'ansi:whiteBright',
+				color: UI_COLORS.textPrimary,
 				action: reject
 			}
 		],
@@ -718,62 +726,87 @@ export function PermissionRequest({
 		{ isActive: true }
 	);
 
-	const isFileMutationTool = isFileMutationToolName(toolUseConfirm.tool.name);
-
 	if (isFileMutationTool) {
 		return (
 			<FileMutationPermissionPanel
 				toolUseConfirm={toolUseConfirm}
 				selectedIndex={selectedIndex}
 				options={options}
+				statusText={applyingLabel ?? undefined}
 			/>
 		);
 	}
 
 	const toolIdentity = getMcpToolIdentity(toolUseConfirm.tool);
 	const inputLines = getCompactInputLines(toolUseConfirm.input, 1);
-	const defaultContentWidth = Math.max(32, columns - 8);
-	const divider = '─'.repeat(defaultContentWidth);
+	const defaultContentWidth = Math.max(24, columns - 6);
+	const divider = horizontalRule(defaultContentWidth);
+	const minCardHeight = options.length + 6;
 
-	const content = (
-		<React.Fragment>
-			<Text> </Text>
-			<Text color="ansi:cyan" bold>
-				{fitDisplay(
-					`Efrex 想要调用 ${toolIdentity.toolName}`,
-					defaultContentWidth
-				)}
-			</Text>
-			<Text color="ansi:blackBright">{divider}</Text>
-			<Text>
+	return (
+		<Box
+			flexDirection="column"
+			paddingX={1}
+			marginTop={1}
+			minHeight={minCardHeight}
+		>
+			<Text color={UI_COLORS.border}>{divider}</Text>
+			<Box flexDirection="row">
+				<Text color={UI_COLORS.accent} bold>
+					?{' '}
+				</Text>
+				<Text color={UI_COLORS.textPrimary} bold>
+					{fitDisplay(
+						`Efrex 想要调用 ${toolIdentity.toolName}`,
+						defaultContentWidth - 2
+					)}
+				</Text>
+			</Box>
+			<Text color={UI_COLORS.textSecondary}>
 				{fitDisplay(
 					`意图：${toolUseConfirm.description || presentation.intent}`,
 					defaultContentWidth
 				)}
 			</Text>
-			<Text color="ansi:blackBright">
+			<Text color={UI_COLORS.textMuted}>
 				{fitDisplay(
 					`${toolIdentity.serverName ? `${toolIdentity.serverName} · ` : ''}${inputLines[0] ?? ''}`,
 					defaultContentWidth
 				)}
 			</Text>
-			{options.map((option, index) => {
-				const selected = selectedIndex === index;
-				return (
-					<Text
-						key={option.key}
-						color={selected ? option.color : 'ansi:blackBright'}
-						bold={selected}
-					>
-						{fitDisplay(
-							`${selected ? '›' : ' '}[${option.hotkey}] ${option.label}`,
-							defaultContentWidth
-						)}
-					</Text>
-				);
-			})}
-		</React.Fragment>
+			<Box flexDirection="column" minHeight={options.length + 1}>
+				{applyingLabel ? (
+					<Text color={UI_COLORS.accent}>{applyingLabel}</Text>
+				) : (
+					<>
+						{options.map((option, index) => {
+							const selected = selectedIndex === index;
+							return (
+								<Text
+									key={option.key}
+									color={
+										selected
+											? option.color
+											: UI_COLORS.textSecondary
+									}
+									bold={selected}
+								>
+									{fitDisplay(
+										`${selected ? '› ' : '  '}[${option.hotkey}] ${option.label}`,
+										defaultContentWidth
+									)}
+								</Text>
+							);
+						})}
+						<Text color={UI_COLORS.textMuted}>
+							{fitDisplay(
+								'↑/↓ select · Enter confirm · Esc decline',
+								defaultContentWidth
+							)}
+						</Text>
+					</>
+				)}
+			</Box>
+		</Box>
 	);
-
-	return content;
 }

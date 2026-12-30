@@ -9,7 +9,7 @@ import type { AppState } from '../state/AppState.js'
 import type { Message } from '../package/message.js'
 import { getCwd } from './cwd.js'
 import { logForDebugging } from './debug.js'
-import type { FileHistorySnapshot } from './fileHistory.js'
+import { fileHistoryRestoreStateFromLog, type FileHistorySnapshot } from './fileHistory.js'
 import { createSystemMessage } from './messages.js'
 import { asSessionId } from '../types/ids.js'
 import type {
@@ -25,6 +25,7 @@ import {
 // 包括 session ID 切换、agent 恢复、worktree 恢复、元数据写回等。是 `--continue`/`--resume` 流程的"总装车间"。
 import type { ContentReplacementRecord } from './toolResultStorage.js'
 type ResumeResult = {
+  projectPath?: string
   messages?: Message[]
   fileHistorySnapshots?: FileHistorySnapshot[]
   attributionSnapshots?: AttributionSnapshotMessage[]
@@ -54,6 +55,7 @@ type CoordinatorModeApi = {
  * The loaded conversation data (return type of loadConversationForResume).
  */
 type ResumeLoadResult = {//加载会话数据的结果
+  projectPath?: string
   messages: Message[]
   fileHistorySnapshots?: FileHistorySnapshot[]
   attributionSnapshots?: AttributionSnapshotMessage[]
@@ -127,17 +129,9 @@ export async function processResumedConversation(//处理恢复的会话数据
     // mount; the normal lazy-materialize path is correct there.
   adoptResumedSessionFile()
   // Compute initial state before render (per CLAUDE.md guidelines)
-  const restoredAttribution =  undefined
-  const restoredSnapshots = result.fileHistorySnapshots ?? []
-  const restoredTrackedFiles =
-    restoredSnapshots.length > 0
-      ? new Set(
-          Object.keys(
-            restoredSnapshots[restoredSnapshots.length - 1]!
-              .trackedFileBackups,
-          ),
-        )
-      : context.initialState.fileHistory.trackedFiles
+  const fileHistory = fileHistoryRestoreStateFromLog(
+    result.fileHistorySnapshots, result.projectPath
+  )
 
   return {
     messages: result.messages,
@@ -146,15 +140,7 @@ export async function processResumedConversation(//处理恢复的会话数据
     agentName: result.agentName,
     initialState: {
       ...context.initialState,
-      fileHistory: {
-        snapshots: restoredSnapshots,
-        trackedFiles: restoredTrackedFiles,
-        snapshotSequence:
-          restoredSnapshots.length > 0
-            ? restoredSnapshots.length
-            : context.initialState.fileHistory.snapshotSequence,
-      },
-    //   ...(restoredAttribution && { attribution: restoredAttribution }),
+      fileHistory,
     },
   }
 }
@@ -166,11 +152,8 @@ export function restoreSessionStateFromLog(
   result: ResumeResult,
   setAppState: (f: (prev: AppState) => AppState) => void,
 ): void {
-  // Restore file history state
-  // if (result.fileHistorySnapshots && result.fileHistorySnapshots.length > 0) {
-  //   fileHistoryRestoreStateFromLog(result.fileHistorySnapshots, newState => {
-  //     setAppState(prev => ({ ...prev, fileHistory: newState }))
-  //   })
-  // }
-
+  const fileHistory = fileHistoryRestoreStateFromLog(
+    result.fileHistorySnapshots, result.projectPath
+  )
+  setAppState(prev => ({ ...prev, fileHistory }))
 }

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { LocalJSXCommandContext } from 'src/types/command';
 import { CommandResultDisplay } from 'src/commands';
 import { Box, Text, useInput } from 'src/ink.js';
+import { UI_COLORS } from '../../utils/uiTheme.js';
 import { Status, buildDiagnostics } from './Status.js';
 import { refreshAccountProfile, Usage } from './usage.js';
 
@@ -34,16 +35,22 @@ export function Settings({ onClose, context, defaultTab }: Props): React.ReactNo
   });
 
   return (
-    <Box flexDirection="column" minHeight={9} paddingX={1}>
-      <Box borderStyle="round" borderColor="#B784FF" paddingX={1}>
-        <Text color={selectedTab === 'Status' ? '#D9A6FF' : 'gray'} bold={selectedTab === 'Status'}>
+    <Box flexDirection="column" minHeight={13} paddingX={1} marginTop={1}>
+      <Box borderStyle="round" borderColor={UI_COLORS.border} paddingX={1}>
+        <Text
+          color={selectedTab === 'Status' ? UI_COLORS.accent : UI_COLORS.textMuted}
+          bold={selectedTab === 'Status'}
+        >
           Status
         </Text>
-        <Text dimColor>  │  </Text>
-        <Text color={selectedTab === 'Usage' ? '#D9A6FF' : 'gray'} bold={selectedTab === 'Usage'}>
+        <Text color={UI_COLORS.border}>  │  </Text>
+        <Text
+          color={selectedTab === 'Usage' ? UI_COLORS.accent : UI_COLORS.textMuted}
+          bold={selectedTab === 'Usage'}
+        >
           Usage
         </Text>
-        <Text dimColor>   ←/→ or Tab switch · Esc close</Text>
+        <Text color={UI_COLORS.textMuted}>   ←/→ or Tab switch · Esc close</Text>
       </Box>
       <Box flexDirection="column" paddingX={1} paddingTop={1}>
         {selectedTab === 'Status' ? (

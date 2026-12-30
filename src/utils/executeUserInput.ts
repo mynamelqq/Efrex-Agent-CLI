@@ -101,17 +101,19 @@ export async function executeUserInput(params: ExecuteUserInputParams): Promise<
     }
 
     if (fileHistoryEnabled()) {
-      newMessages.filter(selectableUserMessagesFilter).forEach(message => {
-        void fileHistoryMakeSnapshot(
+      for (const message of newMessages.filter(selectableUserMessagesFilter)) {
+        //每次提交符合条件的用户消息，都会调用：
+        //一次性提交了多个用户消息都会分别创建快照
+        await fileHistoryMakeSnapshot(
           (updater: (prev: FileHistoryState) => FileHistoryState) => {
             setAppState(prev => ({
               ...prev,
               fileHistory: updater(prev.fileHistory),
             }))
           },
-          message.uuid,
+          message.uuid,//用户消息的 UUID 就是检查点的标识。
         )
-      })
+      }
     }
 
     if (newMessages.length) {

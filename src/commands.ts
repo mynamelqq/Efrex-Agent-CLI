@@ -6,6 +6,7 @@ import { Command } from './types/command.js';
 import { isCommandEnabled } from './types/command.js';
 import { getCommandName } from './types/command.js';
 import resume from './commands/resume/index.js';
+import rewind from './commands/rewind/index.js';
 import clear from './commands/clear/index.js';
 import login from './commands/login/index.js';
 import { isUsing3PServices } from './utils/auth.js';
@@ -36,6 +37,7 @@ export const COMMANDS = memoize((): Command[] => [
   theme,
   clear,
   resume,
+  rewind,
   branch,
   exit,status,
   mcp,compact,

@@ -1,25 +1,12 @@
 import * as React from 'react';
 import { Box, Text } from '../../ink.js';
+import type { Color } from '../../ink/styles.js';
+import { UI_COLORS } from '../../utils/uiTheme.js';
 
 type PermissionDialogProps = {
 	title: string;
 	subtitle?: React.ReactNode;
-	color?:
-		| 'ansi:blackBright'
-		| 'ansi:blue'
-		| 'ansi:blueBright'
-		| 'ansi:cyan'
-		| 'ansi:cyanBright'
-		| 'ansi:green'
-		| 'ansi:greenBright'
-		| 'ansi:magenta'
-		| 'ansi:magentaBright'
-		| 'ansi:red'
-		| 'ansi:redBright'
-		| 'ansi:white'
-		| 'ansi:whiteBright'
-		| 'ansi:yellow'
-		| 'ansi:yellowBright';
+	color?: Color;
 	titleRight?: React.ReactNode;
 	children: React.ReactNode;
 };
@@ -27,30 +14,32 @@ type PermissionDialogProps = {
 export function PermissionDialog({
 	title,
 	subtitle,
-	color = 'ansi:cyanBright',
+	color = UI_COLORS.accent,
 	titleRight,
 	children
 }: PermissionDialogProps): React.ReactNode {
 	return (
 		<Box
 			flexDirection="column"
-			borderStyle="round"
-			borderColor={color}
+			borderStyle="single"
+			borderColor={UI_COLORS.border}
 			borderLeft={false}
 			borderRight={false}
 			borderBottom={false}
-			marginTop={0}
+			marginTop={1}
 		>
 			<Box paddingX={1} paddingTop={0} paddingBottom={0} flexDirection="column">
 				<Box justifyContent="space-between">
 					<Box flexDirection="row" flexGrow={1}>
 						<Text color={color} bold>
-							?{' '}
+							✦{' '}
 						</Text>
-						<Text color="ansi:whiteBright" bold>
+						<Text color={UI_COLORS.textPrimary} bold>
 							{title}
 						</Text>
-						{subtitle ? <Text color={color}>  {subtitle}</Text> : null}
+						{subtitle ? (
+							<Text color={UI_COLORS.textMuted}>  {subtitle}</Text>
+						) : null}
 					</Box>
 					{titleRight}
 				</Box>

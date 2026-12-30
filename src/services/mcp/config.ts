@@ -235,16 +235,20 @@ export async function addMcpConfig(
   // Add based on scope
   switch (scope) {//增加到目标范围配置文件
     case 'project': {
-      const { servers: existingServers } = getProjectMcpConfigsFromCwd()
-      const mcpServers: Record<string, McpServerConfig> = {}
-      for (const [serverName, serverConfig] of Object.entries(
-        existingServers,
-      )) {
-        const { scope: _, ...configWithoutScope } = serverConfig
-        mcpServers[serverName] = configWithoutScope
+      // Preserve placeholders, unknown fields and sibling settings when adding a server.
+      const path = join(getCwd(), '.mcp.json')
+      let raw: Record<string, unknown> = {}
+      try {
+        raw = JSON.parse(readFileSync(path, 'utf8'))
+        McpJsonConfigSchema().parse(raw)
+      } catch (error) {
+        if (getErrnoCode(error) !== 'ENOENT') {
+          throw new Error('Cannot update invalid .mcp.json')
+        }
       }
-      mcpServers[name] = validatedConfig
-      const mcpConfig = { mcpServers }
+      const existing = raw.mcpServers as Record<string, McpServerConfig> | undefined
+      if (existing?.[name]) throw new Error(`MCP server ${name} already exists in .mcp.json`)
+      const mcpConfig = {...raw, mcpServers: {...existing, [name]: validatedConfig}}
 
       // Write back to .mcp.json
       try {

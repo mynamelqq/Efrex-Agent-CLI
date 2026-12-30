@@ -7,6 +7,7 @@ import { EBP, DBP } from './ink/termio/dec.js'
 import { AppStateProvider } from './state/AppState.js'
 import { AppState } from './state/AppState.js'
 import { ThemeProvider } from '@anthropic/ink'
+import { UI_COLORS } from './utils/uiTheme.js'
 function TrustPrompt({ onTrust }: { onTrust: () => void }) {
   const { exit } = useApp()
   const [selectedIndex, setSelectedIndex] = React.useState(0)
@@ -37,20 +38,35 @@ function TrustPrompt({ onTrust }: { onTrust: () => void }) {
   })
 
   return (
-    <Box flexDirection="column" paddingX={1} paddingY={1}>
-      <Text bold color="cyanBright">Efrex 工作目录信任确认</Text>
+    <Box
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={UI_COLORS.border}
+      paddingX={2}
+      paddingY={1}
+      marginX={1}
+      marginTop={1}
+    >
+      <Text bold color={UI_COLORS.textPrimary}>
+        <Text color={UI_COLORS.brand}>✦ </Text>
+        工作目录信任确认
+      </Text>
       <Box marginTop={1}>
-        <Text dimColor>当前目录: {process.cwd()}</Text>
+        <Text color={UI_COLORS.textMuted}>当前目录 · </Text>
+        <Text color={UI_COLORS.textSecondary}>{process.cwd()}</Text>
       </Box>
       <Box marginTop={1} flexDirection="column">
         {options.map((option, index) => {
           const selected = index === selectedIndex
           return (
             <Box key={option.value}>
-              <Text color={selected ? 'greenBright' : 'gray'}>
+              <Text color={selected ? UI_COLORS.accent : UI_COLORS.textMuted}>
                 {selected ? '› ' : '  '}
               </Text>
-              <Text color={selected ? 'greenBright' : undefined}>
+              <Text
+                color={selected ? UI_COLORS.accent : UI_COLORS.textSecondary}
+                bold={selected}
+              >
                 {option.label}
               </Text>
             </Box>
@@ -58,7 +74,7 @@ function TrustPrompt({ onTrust }: { onTrust: () => void }) {
         })}
       </Box>
       <Box marginTop={1}>
-        <Text dimColor>↑/↓ 选择 · Enter 确认 · Ctrl+C 退出</Text>
+        <Text color={UI_COLORS.textMuted}>↑/↓ 选择 · Enter 确认 · Ctrl+C 退出</Text>
       </Box>
     </Box>
   )

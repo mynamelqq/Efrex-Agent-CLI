@@ -1,25 +1,15 @@
 import * as React from 'react';
-import { Text, useInput, useWindowSize } from '../../ink.js';
-import { stringWidth } from '../../ink/stringWidth.js';
+import { Box, Text, useInput, useWindowSize } from '../../ink.js';
+import type { Color } from '../../ink/styles.js';
 import type { PermissionUpdate } from 'src/types/permissions.js';
 import type { PermissionRequestProps } from './PermissionRequest.js';
+import {
+	UI_COLORS,
+	fitDisplayWidth,
+	horizontalRule
+} from '../../utils/uiTheme.js';
 
-type PermissionColor =
-	| 'ansi:blackBright'
-	| 'ansi:blue'
-	| 'ansi:blueBright'
-	| 'ansi:cyan'
-	| 'ansi:cyanBright'
-	| 'ansi:green'
-	| 'ansi:greenBright'
-	| 'ansi:magenta'
-	| 'ansi:magentaBright'
-	| 'ansi:red'
-	| 'ansi:redBright'
-	| 'ansi:white'
-	| 'ansi:whiteBright'
-	| 'ansi:yellow'
-	| 'ansi:yellowBright';
+type PermissionColor = Color;
 
 type PermissionOption = {
 	key: string;
@@ -43,7 +33,7 @@ function isScrollNavigationKey(
 	input: string,
 	key: PermissionInputKey
 ): boolean {
-	return (
+	return Boolean(
 		key.wheelUp ||
 		key.wheelDown ||
 		key.pageUp ||
@@ -55,23 +45,7 @@ function isScrollNavigationKey(
 }
 
 function fitDisplay(text: string, width: number): string {
-	if (width <= 0) {
-		return '';
-	}
-
-	if (stringWidth(text) <= width) {
-		return text;
-	}
-
-	let next = '';
-	for (const char of Array.from(text)) {
-		if (stringWidth(`${next}...`) > width) {
-			break;
-		}
-		next += char;
-	}
-
-	return `${next}...`;
+	return fitDisplayWidth(text, width);
 }
 
 function getNetworkHosts(command: string): string[] {
@@ -116,12 +90,13 @@ export function BashPermissionRequest({
 	onDone,
 	onReject,
 	onTrustSession,
+	toolResultReady,
 	currentMessageCount = 0
 }: PermissionRequestProps): React.ReactNode {
 	void currentMessageCount;
 
 	const { columns } = useWindowSize();
-	const contentWidth = Math.max(32, columns - 8);
+	const contentWidth = Math.max(24, columns - 6);
 	const command = String(
 		(toolUseConfirm.input as Record<string, unknown>).command ?? ''
 	);
@@ -131,30 +106,52 @@ export function BashPermissionRequest({
 			''
 	);
 	const [selectedIndex, setSelectedIndex] = React.useState(0);
+	const [applyingLabel, setApplyingLabel] = React.useState<string | null>(
+		null
+	);
 	const didResolveRef = React.useRef(false);
+	const abortSignal = toolUseContext.abortController.signal;
+
+	React.useEffect(() => {
+		if (!applyingLabel) {
+			return;
+		}
+		if (toolResultReady || abortSignal.aborted) {
+			onDone();
+			return;
+		}
+		const handleAbort = () => onDone();
+		abortSignal.addEventListener('abort', handleAbort, { once: true });
+		const timer = setTimeout(onDone, 140);
+		return () => {
+			abortSignal.removeEventListener('abort', handleAbort);
+			clearTimeout(timer);
+		};
+	}, [abortSignal, applyingLabel, onDone, toolResultReady]);
+
 	const startResolution = React.useCallback(
-		(action: () => void | Promise<void>) => {
+		(label: string, action: () => void | Promise<void>) => {
 			if (didResolveRef.current) {
 				return;
 			}
 
 			didResolveRef.current = true;
-			onDone();
+			setApplyingLabel(label);
 			void Promise.resolve().then(action);
 		},
-		[onDone]
+		[]
 	);
 
 	const reject = React.useCallback(() => {
 		onReject();
-		void startResolution(() => {
+		startResolution('Cancelling…', () => {
 			toolUseConfirm.onReject();
 		});
 	}, [onReject, startResolution, toolUseConfirm]);
 
 	const allow = React.useCallback(
 		(permissionUpdates: PermissionUpdate[] = []) => {
-			startResolution(() => {
+			startResolution('Applying…', () => {
 				toolUseConfirm.onAllow(toolUseConfirm.input, permissionUpdates);
 			});
 		},
@@ -182,7 +179,7 @@ export function BashPermissionRequest({
 				key: 'a',
 				hotkey: 'A',
 				label: '允许这一次',
-				color: 'ansi:whiteBright',
+				color: UI_COLORS.success,
 				action: () => allow()
 			},
 			...(bypassAvailable
@@ -191,7 +188,7 @@ export function BashPermissionRequest({
 							key: 'b',
 							hotkey: 'B',
 							label: '信任本次会话',
-							color: 'ansi:whiteBright' as const,
+							color: UI_COLORS.warning,
 							action: allowAllCommands
 						}
 					]
@@ -200,7 +197,7 @@ export function BashPermissionRequest({
 				key: 'd',
 				hotkey: 'D',
 				label: '不允许',
-				color: 'ansi:whiteBright',
+				color: UI_COLORS.textPrimary,
 				action: reject
 			}
 		],
@@ -257,34 +254,65 @@ export function BashPermissionRequest({
 		{ isActive: true }
 	);
 
-	const divider = '─'.repeat(contentWidth);
+	const divider = horizontalRule(contentWidth);
 	const summary = getBashPermissionSummary(command, description);
+	const minCardHeight = options.length + 5;
 
 	return (
-		<React.Fragment>
-			<Text> </Text>
-			<Text color="ansi:cyan" bold>
-				{fitDisplay('Efrex 想要调用 Bash', contentWidth)}
+		<Box
+			flexDirection="column"
+			paddingX={1}
+			marginTop={1}
+			minHeight={minCardHeight}
+		>
+			<Text color={UI_COLORS.border}>{divider}</Text>
+			<Box flexDirection="row">
+				<Text color={UI_COLORS.accent} bold>
+					?{' '}
+				</Text>
+				<Text color={UI_COLORS.textPrimary} bold>
+					{fitDisplay('Efrex 想要调用 Bash', contentWidth - 2)}
+				</Text>
+			</Box>
+			<Text color={UI_COLORS.textSecondary}>
+				{fitDisplay(
+					`意图：${description || summary.request}`,
+					contentWidth
+				)}
 			</Text>
-			<Text color="ansi:blackBright">
-				{divider}
-			</Text>
-			<Text>{fitDisplay(`意图：${description || summary.request}`, contentWidth)}</Text>
-			{options.map((option, index) => {
-				const selected = selectedIndex === index;
-				return (
-					<Text
-						key={option.key}
-						color={selected ? option.color : 'ansi:blackBright'}
-						bold={selected}
-					>
-						{fitDisplay(
-							`${selected ? '›' : ' '}[${option.hotkey}] ${option.label}`,
-							contentWidth
-						)}
-					</Text>
-				);
-			})}
-		</React.Fragment>
+			<Box flexDirection="column" minHeight={options.length + 1}>
+				{applyingLabel ? (
+					<Text color={UI_COLORS.accent}>{applyingLabel}</Text>
+				) : (
+					<>
+						{options.map((option, index) => {
+							const selected = selectedIndex === index;
+							return (
+								<Text
+									key={option.key}
+									color={
+										selected
+											? option.color
+											: UI_COLORS.textSecondary
+									}
+									bold={selected}
+								>
+									{fitDisplay(
+										`${selected ? '› ' : '  '}[${option.hotkey}] ${option.label}`,
+										contentWidth
+									)}
+								</Text>
+							);
+						})}
+						<Text color={UI_COLORS.textMuted}>
+							{fitDisplay(
+								'↑/↓ select · Enter confirm · Esc decline',
+								contentWidth
+							)}
+						</Text>
+					</>
+				)}
+			</Box>
+		</Box>
 	);
 }

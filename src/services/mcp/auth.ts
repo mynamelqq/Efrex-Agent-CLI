@@ -1,14 +1,6 @@
-import { McpSSEServerConfig } from "packages/mcp-client/src"
-import { McpHTTPServerConfig } from "./types"
-import { getSecureStorage } from "src/utils/secureStorage"
-import { createHash, randomBytes, randomUUID } from 'crypto'
-
-
-
-
-
-
-
+import type { McpSSEServerConfig, McpHTTPServerConfig } from './types.js'
+import { getSecureStorage } from 'src/utils/secureStorage'
+import { createHash } from 'node:crypto'
 
 /**
  * Generates a unique key for server credentials based on both name and config hash
@@ -23,6 +15,13 @@ export function getServerKey(
     type: serverConfig.type,
     url: serverConfig.url,
     headers: serverConfig.headers || {},
+    oauth: serverConfig.oauth && {
+      clientId: serverConfig.oauth.clientId,
+      callbackPort: serverConfig.oauth.callbackPort,
+      authServerMetadataUrl: serverConfig.oauth.authServerMetadataUrl,
+      xaa: serverConfig.oauth.xaa,
+    },
+    headersHelper: serverConfig.headersHelper,
   })
 
   const hash = createHash('sha256')
@@ -80,11 +79,12 @@ export function saveMcpClientSecret(//保存MCP客户密钥
   const storage = getSecureStorage()//先获取认证crendition文件
   const existingData = storage.read() || {}
   const serverKey = getServerKey(serverName, serverConfig)
-  storage.update({
+  const result = storage.update({
     ...existingData,
     mcpOAuthClientConfig: {
       ...existingData.mcpOAuthClientConfig,
       [serverKey]: { clientSecret },
     },
   })
+  if (!result.success) throw Error('Could not save MCP client secret')
 }

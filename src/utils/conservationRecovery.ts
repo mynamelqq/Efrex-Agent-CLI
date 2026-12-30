@@ -39,6 +39,7 @@ import {
   loadFullLog,
 
   loadTranscriptFile,
+  buildFileHistorySnapshotChain,
 
 } from './sessionStorage.js'
 import type { ContentReplacementRecord } from './toolResultStorage.js'
@@ -365,9 +366,11 @@ export function removeExtraFields(
  */
 export async function loadMessagesFromJsonlPath(path: string): Promise<{
   messages: SerializedMessage[]
+  fileHistorySnapshots?: FileHistorySnapshot[]
+  projectPath?: string
   sessionId: UUID | undefined
 }> {
-  const { messages: byUuid, leafUuids } = await loadTranscriptFile(path)
+  const { messages: byUuid, leafUuids, fileHistorySnapshots } = await loadTranscriptFile(path)
   let tip: (typeof byUuid extends Map<UUID, infer T> ? T : never) | null = null
   let tipTs = 0
   for (const m of byUuid.values()) {
@@ -382,6 +385,8 @@ export async function loadMessagesFromJsonlPath(path: string): Promise<{
   const chain = buildConversationChain(byUuid, tip)
   return {
     messages: removeExtraFields(chain),
+    fileHistorySnapshots: buildFileHistorySnapshotChain(fileHistorySnapshots, chain),
+    projectPath: chain[0]?.cwd,
     // Leaf's sessionId — forked sessions copy chain[0] from the source
     // transcript, so the root retains the source session's ID. Matches
     // loadFullLog's mostRecentLeaf.sessionId.
@@ -409,6 +414,7 @@ export async function loadConversationForResume(
 ): Promise<{
   messages: Message[]
   turnInterruptionState: TurnInterruptionState
+  projectPath?: string
   fileHistorySnapshots?: FileHistorySnapshot[]
   attributionSnapshots?: AttributionSnapshotMessage[]
   contentReplacements?: ContentReplacementRecord[]
@@ -432,6 +438,7 @@ export async function loadConversationForResume(
     let log: LogOption | null = null
     let messages: Message[] | null = null
     let sessionId: UUID | undefined
+    let fromPath: Awaited<ReturnType<typeof loadMessagesFromJsonlPath>> | undefined
 
     if (source === undefined) {//--continue 
       // --continue: most recent session, skipping live --bg/daemon sessions
@@ -446,6 +453,7 @@ export async function loadConversationForResume(
         }) ?? null
     } else if (sourceJsonlFile) {//有提供jsonl路径
       const loaded = await loadMessagesFromJsonlPath(sourceJsonlFile)
+      fromPath = loaded
       messages = loaded.messages
       sessionId = loaded.sessionId
       if (sessionId) await copyPlanForResume(loaded, asSessionId(sessionId))
@@ -501,7 +509,8 @@ export async function loadConversationForResume(
     return {
       messages,
       turnInterruptionState: deserialized.turnInterruptionState,
-      fileHistorySnapshots: log?.fileHistorySnapshots,
+      fileHistorySnapshots: log?.fileHistorySnapshots ?? fromPath?.fileHistorySnapshots,
+      projectPath: log?.projectPath ?? fromPath?.projectPath,
       attributionSnapshots: log?.attributionSnapshots,
       contentReplacements: log?.contentReplacements,
       contextCollapseCommits: log?.contextCollapseCommits,
@@ -518,7 +527,7 @@ export async function loadConversationForResume(
       prUrl: log?.prUrl,
       prRepository: log?.prRepository,
       // Include full path for cross-directory resume
-      fullPath: log?.fullPath,
+      fullPath: log?.fullPath ?? sourceJsonlFile,
     }
   } catch (error) {
     logError(error as Error)

@@ -287,8 +287,12 @@ export function getDenyRuleForTool(
   context: ToolPermissionContext,
   tool: Pick<Tool, 'name'>,
 ): PermissionRule | null {
-  return getDenyRules(context).find(rule => toolMatchesRule(tool, rule)) || null
-  //找到拒绝规则后过滤出当前工具
+  return getDenyRules(context).find(rule => {
+    if (toolMatchesRule(tool, rule)) return true
+    const {toolName, ruleContent} = rule.ruleValue
+    return ruleContent === undefined && toolName.startsWith('mcp__') &&
+      tool.name.startsWith(toolName.replace(/__\*$/, '') + '__')
+  }) || null
 }
 export function getAskRules(context: ToolPermissionContext): PermissionRule[] {
   return PERMISSION_RULE_SOURCES.flatMap(source =>

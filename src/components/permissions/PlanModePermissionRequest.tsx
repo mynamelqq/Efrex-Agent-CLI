@@ -3,6 +3,7 @@ import { Box, Text, useInput, useWindowSize } from '../../ink.js';
 import { getPlan, getPlanFilePath } from '../../utils/plans.js';
 import { wrapVisualLines } from '../MarkdownText.js';
 import type { PermissionRequestProps } from './PermissionRequest.js';
+import { UI_COLORS, horizontalRule } from '../../utils/uiTheme.js';
 
 export function PlanModePermissionRequest({
 	toolUseConfirm: confirm,
@@ -140,16 +141,20 @@ export function PlanModePermissionRequest({
 		<Box
 			flexDirection="column"
 			paddingX={1}
-			minHeight={hasPlan ? height + reservedRows : reservedRows}
+			marginTop={1}
+			minHeight={hasPlan ? height + reservedRows + 1 : reservedRows + 1}
 		>
-			<Text bold color="ansi:yellow">
+			<Text color={UI_COLORS.border}>
+				{horizontalRule(Math.max(24, columns - 6))}
+			</Text>
+			<Text bold color={UI_COLORS.warning}>
 				{entering
 					? 'Enter plan mode?'
 					: hasPlan
 						? 'Ready to code?'
 						: 'Exit plan mode?'}
 			</Text>
-			<Text dimColor wrap="truncate-end">
+			<Text color={UI_COLORS.textMuted} wrap="truncate-end">
 				{entering
 					? 'Explore the code and draft a plan before editing.'
 					: hasPlan
@@ -162,6 +167,11 @@ export function PlanModePermissionRequest({
 						<Text
 							key={i}
 							wrap="truncate-end"
+							color={
+								line.startsWith('#')
+									? UI_COLORS.brandSoft
+									: UI_COLORS.textPrimary
+							}
 							bold={line.startsWith('#')}
 						>
 							{line || ' '}
@@ -170,12 +180,14 @@ export function PlanModePermissionRequest({
 				</Box>
 			)}
 			{applying ? (
-				<Text color="ansi:cyan">Applying...</Text>
+				<Text color={UI_COLORS.accent}>Applying…</Text>
 			) : feedback !== null ? (
 				<Box flexDirection="column" height={3}>
-					<Text color="ansi:cyanBright">What should change?</Text>
-					<Text wrap="truncate-start">{feedback}▏</Text>
-					<Text dimColor wrap="truncate-end">
+					<Text color={UI_COLORS.accent}>What should change?</Text>
+					<Text color={UI_COLORS.textPrimary} wrap="truncate-start">
+						{feedback}▏
+					</Text>
+					<Text color={UI_COLORS.textMuted} wrap="truncate-end">
 						Enter to send · Esc to return
 					</Text>
 				</Box>
@@ -184,14 +196,19 @@ export function PlanModePermissionRequest({
 					<Text
 						key={label}
 						wrap="truncate-end"
-						color={choice === i ? 'ansi:cyanBright' : undefined}
+						color={
+							choice === i
+								? UI_COLORS.accent
+								: UI_COLORS.textSecondary
+						}
+						bold={choice === i}
 					>
 						{choice === i ? '› ' : '  '}
 						{i + 1}. {label}
 					</Text>
 				))
 			)}
-			<Text dimColor wrap="truncate-end">
+			<Text color={UI_COLORS.textMuted} wrap="truncate-end">
 				{hasPlan &&
 					start +
 						1 +

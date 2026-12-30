@@ -53,16 +53,16 @@ export function ensureConfigScope(scope?: string): ConfigScope {
 
   return scope as ConfigScope
 }
-export function ensureTransport(type?: string): 'stdio' | 'sse' | 'http' {
+export function ensureTransport(type?: string): 'stdio' | 'sse' | 'http' | 'ws' {
   if (!type) return 'stdio'
 
-  if (type !== 'stdio' && type !== 'sse' && type !== 'http') {
+  if (type !== 'stdio' && type !== 'sse' && type !== 'http' && type !== 'ws') {
     throw new Error(
-      `Invalid transport type: ${type}. Must be one of: stdio, sse, http`,
+      `Invalid transport type: ${type}. Must be one of: stdio, sse, http, ws`,
     )
   }
 
-  return type as 'stdio' | 'sse' | 'http'
+  return type as 'stdio' | 'sse' | 'http' | 'ws'
 }
 /**
  * True when a command belongs to the given MCP server.

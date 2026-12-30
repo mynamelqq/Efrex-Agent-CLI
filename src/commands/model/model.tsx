@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import * as React from 'react';
 import { Box, Text, useInput } from '../../ink.js';
+import { UI_COLORS } from '../../utils/uiTheme.js';
 import { COMMON_HELP_ARGS, COMMON_INFO_ARGS } from '../../constants/xml.js';
 import { useAppState, useSetAppState } from '../../state/AppState.js';
 import { getInitialSettings } from '../../utils/settings/settings.js';
@@ -20,13 +21,13 @@ const DEFAULT_MODEL_OPTIONS = [
 	'gpt-4o',
 ] as const;
 
-const ACCENT_PURPLE = '#B784FF';
-const ACCENT_PURPLE_HI = '#D9A6FF';
-const PRIMARY_GREEN = '#66D9A3';
-const CURRENT_YELLOW = '#FFD166';
-const TEXT_PRIMARY = '#E6EAF2';
-const TEXT_SECONDARY = '#9EA8B8';
-const TEXT_MUTED = '#687184';
+const ACCENT_PURPLE = UI_COLORS.brand;
+const ACCENT_PURPLE_HI = UI_COLORS.accent;
+const PRIMARY_GREEN = UI_COLORS.success;
+const CURRENT_YELLOW = UI_COLORS.warning;
+const TEXT_PRIMARY = UI_COLORS.textPrimary;
+const TEXT_SECONDARY = UI_COLORS.textSecondary;
+const TEXT_MUTED = UI_COLORS.textMuted;
 
 const MODEL_SUMMARIES: Record<string, string> = {
 	'kimi-k2.6': 'Kimi line, suitable when you want this provider explicitly.',
@@ -221,13 +222,10 @@ function ModelPicker({
 					Select model
 				</Text>
 			</Box>
-			<Text>
-				<Text color={CURRENT_YELLOW}>↑/↓</Text>
-				<Text color={TEXT_SECONDARY}> 选择 · </Text>
-				<Text color={CURRENT_YELLOW}>Enter</Text>
-				<Text color={TEXT_SECONDARY}> 确认 · </Text>
-				<Text color={CURRENT_YELLOW}>Esc</Text>
-				<Text color={TEXT_SECONDARY}> 取消</Text>
+			<Text color={TEXT_MUTED}>
+				<Text color={ACCENT_PURPLE_HI}>↑/↓</Text> 选择 ·{' '}
+				<Text color={ACCENT_PURPLE_HI}>Enter</Text> 确认 ·{' '}
+				<Text color={ACCENT_PURPLE_HI}>Esc</Text> 取消
 			</Text>
 			<Box flexDirection="column" marginTop={1}>
 				{visibleModelWindow.items.map((option, visibleIndex) => {
@@ -271,17 +269,14 @@ function ModelPicker({
 										</Text>
 									</>
 								) : null}
-								<Text
-									color={TEXT_MUTED}
-									wrap="truncate-end"
-									flexGrow={1}
-									flexShrink={1}
-								>
-									{' · '}
-									<Text color={TEXT_SECONDARY}>
-										{getModelSummary(option)}
+								<Box flexGrow={1} flexShrink={1}>
+									<Text color={TEXT_MUTED} wrap="truncate-end">
+										{' · '}
+										<Text color={TEXT_SECONDARY}>
+											{getModelSummary(option)}
+										</Text>
 									</Text>
-								</Text>
+								</Box>
 							</Box>
 						</Box>
 					);

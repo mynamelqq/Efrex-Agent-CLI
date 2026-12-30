@@ -89,6 +89,17 @@ test('plan entry, file scope, review, stale plan and approval', async () => {
 		expect(await permission('EnterPlanMode')).toBe('ask');
 		await call('EnterPlanMode');
 		expect(state.toolPermissionContext.mode).toBe('plan');
+		const source = join(process.cwd(), 'src', 'query.ts');
+		expect(await permission('Read', { file_path: source })).toBe('allow');
+		expect(await permission('Glob', { pattern: 'src/**/*.ts' })).toBe('allow');
+		expect(await permission('Grep', { pattern: 'query' })).toBe('allow');
+		expect(
+			await permission('Edit', {
+				file_path: source,
+				old_string: 'query',
+				new_string: 'changed'
+			})
+		).toBe('deny');
 		const reminders = normalizeMessagesForAPI(
 			getPlanModeAttachments(context).map(createAttachmentMessage)
 		);

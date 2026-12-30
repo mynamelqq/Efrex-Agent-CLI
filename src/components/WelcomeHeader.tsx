@@ -1,7 +1,12 @@
 import React from 'react';
 import { Box, Text } from '../ink.js';
 import { stringWidth } from '../ink/stringWidth.js';
-import { OffscreenFreeze } from './OffscreenFreeze.js';
+import {
+	UI_COLORS,
+	fitDisplayWidth,
+	horizontalRule,
+	padDisplayWidth
+} from '../utils/uiTheme.js';
 
 export type WelcomeHeaderProps = {
 	brand: string;
@@ -12,30 +17,19 @@ export type WelcomeHeaderProps = {
 	width: number;
 };
 
-const BRAND_PURPLE = '#a878ff';
-const BRAND_BLUE = '#5eb8ff';
-const ACCENT_COLOR = '#47d7e8';
-const BORDER_COLOR = '#2f8fd3';
-const DIVIDER_COLOR = '#3f946f';
-const RIGHT_COLOR = '#68c56f';
-const TIP_COLOR = '#ffd12f';
-const BODY_COLOR = '#a9adb8';
-const PATH_COLOR = '#3176ac';
-
-function truncateDisplay(text: string, width: number): string {
-	if (stringWidth(text) <= width) {
-		return text;
+function formatCompactPath(pathValue: string, maxWidth: number): string {
+	if (stringWidth(pathValue) <= maxWidth) {
+		return pathValue;
 	}
-
-	let next = '';
-	for (const char of Array.from(text)) {
-		if (stringWidth(`${next}${char}…`) > width) {
-			break;
-		}
-		next += char;
+	const parts = pathValue.split(/[\\/]/).filter(Boolean);
+	if (parts.length <= 2) {
+		return fitDisplayWidth(pathValue, maxWidth);
 	}
-
-	return `${next}…`;
+	const tail = `…/${parts.slice(-2).join('/')}`;
+	if (stringWidth(tail) <= maxWidth) {
+		return tail;
+	}
+	return fitDisplayWidth(`…/${parts[parts.length - 1] ?? ''}`, maxWidth);
 }
 
 function WelcomeHeader({
@@ -46,182 +40,157 @@ function WelcomeHeader({
 	effort,
 	width
 }: WelcomeHeaderProps): React.ReactNode {
-	const boxWidth = Math.max(40, width);
-	const innerWidth = Math.max(1, boxWidth - 2);
-	const leftWidth = Math.max(28, Math.min(52, Math.floor(innerWidth * 0.42)));
-	const rightWidth = Math.max(20, innerWidth - leftWidth - 1);
-	const displayModel = truncateDisplay(model ?? '', 21);
-	const displayCwd = truncateDisplay(cwd, leftWidth);
+	// Respect narrow terminals strictly so rows never wrap and corrupt scrollback,
+	// while capping ultra-wide terminals for clean minimalist proportions.
+	const boxWidth = Math.max(24, Math.min(width, 92));
+	const innerWidth = Math.max(20, boxWidth - 2);
+	const isWide = boxWidth >= 60;
+	const topBorder = `╭${horizontalRule(innerWidth)}╮`;
+	const bottomBorder = `╰${horizontalRule(innerWidth)}╯`;
 
-	return (
-		<OffscreenFreeze>
-			<Box flexDirection="column" flexShrink={0} width="100%">
-				<Box flexDirection="row" width={boxWidth}>
-					<Text bold color={ACCENT_COLOR}>
-						»{' '}
+	const displayModel = model?.trim() || 'default';
+	const displayEffort = effort?.trim() || 'auto';
+	const versionTag = version ? `v${version.replace(/^v/, '')}` : '';
+
+	if (!isWide) {
+		const contentWidth = Math.max(16, innerWidth - 4);
+		const modelLine = fitDisplayWidth(
+			`${displayModel} · ${displayEffort}`,
+			contentWidth
+		);
+		const cwdLine = formatCompactPath(cwd, contentWidth);
+
+		return (
+			<Box flexDirection="column" flexShrink={0} width={boxWidth}>
+				<Text color={UI_COLORS.border}>{topBorder}</Text>
+				<SingleColumnRow width={innerWidth}>
+					<Text color={UI_COLORS.brand} bold>
+						✦{' '}
 					</Text>
-					<Text bold color={ACCENT_COLOR}>
-						{brand}
+					<Text color={UI_COLORS.textPrimary} bold>
+						{fitDisplayWidth(brand, Math.max(8, contentWidth - 10))}
 					</Text>
-					<Text color="gray"> {version}</Text>
-				</Box>
-				<Box flexDirection="row" width={boxWidth}>
-					<Text color={BORDER_COLOR}>╭{'─'.repeat(leftWidth)}</Text>
-					<Text color={RIGHT_COLOR}>┬{'─'.repeat(rightWidth)}╮</Text>
-				</Box>
-				<WelcomeRow
-					left="efrex code"
-					right="✦  Getting Started"
-					leftWidth={leftWidth}
-					rightWidth={rightWidth}
-					brandTitle
-					rightColor={RIGHT_COLOR}
-					bold
-				/>
-				<WelcomeRow
-					left="╭────────╮"
-					right="✦  Tips"
-					leftWidth={leftWidth}
-					rightWidth={rightWidth}
-					leftColor={BRAND_BLUE}
-					rightColor={TIP_COLOR}
-					boldRight
-				/>
-				<WelcomeRow
-					left="│  •  •  │"
-					right="→  Ask questions about your codebase"
-					leftWidth={leftWidth}
-					rightWidth={rightWidth}
-					leftColor={BRAND_BLUE}
-					highlightArrow
-				/>
-				<WelcomeRow
-					left="╰──┬──┬──╯"
-					right="→  Generate or refactor code"
-					leftWidth={leftWidth}
-					rightWidth={rightWidth}
-					leftColor={BRAND_BLUE}
-					highlightArrow
-				/>
-				<WelcomeRow
-					left={`model: ${displayModel} | effort: ${effort}`}
-					right="→  Run shell commands and analyze results"
-					leftWidth={leftWidth}
-					rightWidth={rightWidth}
-					highlightArrow
-				/>
-				<WelcomeRow
-					left={displayCwd}
-					right=""
-					leftWidth={leftWidth}
-					rightWidth={rightWidth}
-					leftColor={PATH_COLOR}
-					bold
-				/>
-				<Box flexDirection="row" width={boxWidth}>
-					<Text color={BORDER_COLOR}>╰{'─'.repeat(leftWidth)}</Text>
-					<Text color={RIGHT_COLOR}>┴{'─'.repeat(rightWidth)}╯</Text>
-				</Box>
-				<Text> </Text>
+					{versionTag ? (
+						<Text color={UI_COLORS.textMuted}> {versionTag}</Text>
+					) : null}
+				</SingleColumnRow>
+				<SingleColumnRow width={innerWidth}>
+					<Text color={UI_COLORS.textSecondary}>{modelLine}</Text>
+				</SingleColumnRow>
+				<SingleColumnRow width={innerWidth}>
+					<Text color={UI_COLORS.textMuted}>{cwdLine}</Text>
+				</SingleColumnRow>
+				<Text color={UI_COLORS.border}>{bottomBorder}</Text>
+				<Text>{' '}</Text>
 			</Box>
-		</OffscreenFreeze>
-	);
-}
+		);
+	}
 
-function WelcomeRow({
-	left,
-	right,
-	leftWidth,
-	rightWidth,
-	leftColor,
-	rightColor,
-	bold = false,
-	boldRight = false,
-	brandTitle = false,
-	highlightArrow = false
-}: {
-	left: string;
-	right: string;
-	leftWidth: number;
-	rightWidth: number;
-	leftColor?: string;
-	rightColor?: string;
-	bold?: boolean;
-	boldRight?: boolean;
-	brandTitle?: boolean;
-	highlightArrow?: boolean;
-}): React.ReactNode {
-	const leftText = centerDisplay(truncateDisplay(left, leftWidth), leftWidth);
-	const rightText = padDisplay(truncateDisplay(right, rightWidth), rightWidth);
+	// Wide two-column minimalist card: left = session identity, right = quick hints
+	const rightColWidth = 22;
+	const leftColWidth = Math.max(20, innerWidth - rightColWidth - 5);
+	const leftMetaValueWidth = Math.max(12, leftColWidth - 8);
+	const metaModelText = fitDisplayWidth(
+		`${displayModel} · ${displayEffort}`,
+		leftMetaValueWidth
+	);
+	const metaCwdText = formatCompactPath(cwd, leftMetaValueWidth);
+
+	const headerBrandText = versionTag ? `${brand}  ${versionTag}` : brand;
+	const headerBrandFit = fitDisplayWidth(headerBrandText, leftColWidth - 2);
+	const headerBrandPad = Math.max(
+		0,
+		leftColWidth - 2 - stringWidth(headerBrandFit)
+	);
+	const brandOnlyLen = Math.min(brand.length, headerBrandFit.length);
+	const brandPart = headerBrandFit.slice(0, brandOnlyLen);
+	const versionPart = headerBrandFit.slice(brandOnlyLen);
 
 	return (
-		<Box flexDirection="row" width={leftWidth + rightWidth + 3}>
-			<Text color={BORDER_COLOR}>│</Text>
-			{brandTitle ? (
-				<BrandTitle text={leftText} bold={bold} />
-			) : (
-				<Text color={leftColor ?? BODY_COLOR} bold={bold}>
-					{leftText}
+		<Box flexDirection="column" flexShrink={0} width={boxWidth}>
+			<Text color={UI_COLORS.border}>{topBorder}</Text>
+
+			<Box flexDirection="row" width={boxWidth}>
+				<Text color={UI_COLORS.border}>│</Text>
+				<Text>{'  '}</Text>
+				<Text color={UI_COLORS.brand} bold>
+					✦{' '}
 				</Text>
-			)}
-			<Text color={DIVIDER_COLOR}>│</Text>
-			{highlightArrow && rightText.startsWith('→') ? (
-				<>
-					<Text color={TIP_COLOR} bold>
-						→
-					</Text>
-					<Text color={BODY_COLOR}>{rightText.slice(1)}</Text>
-				</>
-			) : (
-				<Text color={rightColor ?? BODY_COLOR} bold={boldRight || bold}>
-					{rightText}
+				<Text color={UI_COLORS.textPrimary} bold>
+					{brandPart}
 				</Text>
-			)}
-			<Text color={RIGHT_COLOR}>│</Text>
+				<Text color={UI_COLORS.textMuted}>
+					{versionPart}
+					{' '.repeat(headerBrandPad)}
+				</Text>
+				<Text color={UI_COLORS.borderSubtle}>│ </Text>
+				<Text color={UI_COLORS.brandSoft}>/model</Text>
+				<Text color={UI_COLORS.textMuted}>
+					{padDisplayWidth(' · /effort', rightColWidth - 6)}
+				</Text>
+				<Text>{' '}</Text>
+				<Text color={UI_COLORS.border}>│</Text>
+			</Box>
+
+			<Box flexDirection="row" width={boxWidth}>
+				<Text color={UI_COLORS.border}>│</Text>
+				<Text>{'  '}</Text>
+				<Text color={UI_COLORS.textMuted}>{'model   '}</Text>
+				<Text color={UI_COLORS.textPrimary}>
+					{padDisplayWidth(metaModelText, leftMetaValueWidth)}
+				</Text>
+				<Text color={UI_COLORS.borderSubtle}>│ </Text>
+				<Text color={UI_COLORS.brandSoft}>/plan</Text>
+				<Text color={UI_COLORS.textMuted}>
+					{padDisplayWidth('  · /status', rightColWidth - 5)}
+				</Text>
+				<Text>{' '}</Text>
+				<Text color={UI_COLORS.border}>│</Text>
+			</Box>
+
+			<Box flexDirection="row" width={boxWidth}>
+				<Text color={UI_COLORS.border}>│</Text>
+				<Text>{'  '}</Text>
+				<Text color={UI_COLORS.textMuted}>{'cwd     '}</Text>
+				<Text color={UI_COLORS.textSecondary}>
+					{padDisplayWidth(metaCwdText, leftMetaValueWidth)}
+				</Text>
+				<Text color={UI_COLORS.borderSubtle}>│ </Text>
+				<Text color={UI_COLORS.textMuted}>
+					{padDisplayWidth('Shift+Tab · mode', rightColWidth)}
+				</Text>
+				<Text>{' '}</Text>
+				<Text color={UI_COLORS.border}>│</Text>
+			</Box>
+
+			<Text color={UI_COLORS.border}>{bottomBorder}</Text>
+			<Text>{' '}</Text>
 		</Box>
 	);
 }
 
-function BrandTitle({
-	text,
-	bold
+function SingleColumnRow({
+	width,
+	children
 }: {
-	text: string;
-	bold: boolean;
+	width: number;
+	children: React.ReactNode;
 }): React.ReactNode {
-	const index = text.indexOf('efrex code');
-	if (index === -1) {
-		return (
-			<Text color={BRAND_BLUE} bold={bold}>
-				{text}
-			</Text>
-		);
-	}
-
 	return (
-		<>
-			<Text color={BODY_COLOR}>{text.slice(0, index)}</Text>
-			<Text color={BRAND_PURPLE} bold={bold}>
-				efrex
-			</Text>
-			<Text color={BRAND_BLUE} bold={bold}>
-				{' code'}
-			</Text>
-			<Text color={BODY_COLOR}>{text.slice(index + 'efrex code'.length)}</Text>
-		</>
+		<Box flexDirection="row" width={width + 2}>
+			<Text color={UI_COLORS.border}>│</Text>
+			<Box
+				flexDirection="row"
+				width={width}
+				paddingLeft={2}
+				paddingRight={2}
+				overflow="hidden"
+			>
+				{children}
+			</Box>
+			<Text color={UI_COLORS.border}>│</Text>
+		</Box>
 	);
-}
-
-function centerDisplay(text: string, width: number): string {
-	const padding = Math.max(0, width - stringWidth(text));
-	const left = Math.floor(padding / 2);
-	const right = padding - left;
-	return `${' '.repeat(left)}${text}${' '.repeat(right)}`;
-}
-
-function padDisplay(text: string, width: number): string {
-	const padding = Math.max(0, width - stringWidth(text));
-	return `${text}${' '.repeat(padding)}`;
 }
 
 export default React.memo(WelcomeHeader, (previous, next) => {

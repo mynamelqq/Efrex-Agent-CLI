@@ -3,6 +3,7 @@ import { Box, Text } from '../ink.js';
 import { useAnimationFrame } from '../ink/hooks/use-animation-frame.js';
 import { stringWidth } from '../ink/stringWidth.js';
 import { formatDuration, formatNumber } from '../utils/format.js';
+import { UI_COLORS } from '../utils/uiTheme.js';
 
 type Props = {
 	statusText: string;
@@ -17,7 +18,7 @@ type Props = {
 
 const GLIMMER_PAD_COLUMNS = 10;
 const GLIMMER_WIDTH_COLUMNS = 8;
-const BREATHING_CYCLE = 24;
+const BREATHING_CYCLE = 20;
 const RETRY_SPINNER_FRAMES = [
 	'⠋',
 	'⠙',
@@ -90,53 +91,48 @@ export function StatusAnimationRow({
 }: Props): React.ReactNode {
 	const isRetry = statusKind === 'retry';
 	const [viewportRef, time] = useAnimationFrame(
-		startedAtMs === null ? null : isRetry ? 120 : 50
+		startedAtMs === null ? null : isRetry ? 120 : 60
 	);
 
-	// Breathing animation for the prefix dot
-	const tick = Math.floor(time / 50);
+	// Gentle breathing animation for the prefix dot
+	const tick = Math.floor(time / 60);
 	const breathingPhase = tick % BREATHING_CYCLE;
 	const breathingStrength =
 		breathingPhase <= BREATHING_CYCLE / 2
 			? breathingPhase / (BREATHING_CYCLE / 2)
 			: (BREATHING_CYCLE - breathingPhase) / (BREATHING_CYCLE / 2);
 	const prefixDim = breathingStrength < 0.35;
-	const prefixBold = breathingStrength > 0.7;
+	const prefixBold = breathingStrength > 0.72;
 
-	// Glimmer/shimmer animation for the status text
+	// Subtle shimmer across the status text
 	const glimmerSpeed = isRetry
 		? 100
 		: statusMode === 'requesting'
-			? 50
-			: 45;
-	const elapsedMs = startedAtMs === null ? 0 : Math.max(0, Date.now() - startedAtMs);
+			? 55
+			: 50;
+	const elapsedMs =
+		startedAtMs === null ? 0 : Math.max(0, Date.now() - startedAtMs);
 	const longRunning = elapsedMs >= 60_000;
 	const veryLongRunning = elapsedMs >= 180_000;
-	const accentColor =
-		isRetry
-			? 'yellow'
-			: statusKind === 'compact'
-			? veryLongRunning
-				? 'rgb(255,209,102)'
-				: longRunning
-					? 'rgb(255,184,108)'
-					: 'rgb(255,121,198)'
-			: veryLongRunning
-				? 'yellowBright'
-				: longRunning
-					? 'blueBright'
-					: statusMode === 'requesting'
-						? 'cyanBright'
-						: 'greenBright';
-	const textColor =
-		isRetry
-			? 'ansi:yellow'
+	const accentColor = isRetry
+		? UI_COLORS.warning
 		: statusKind === 'compact'
-			? accentColor
-			: statusMode === 'requesting'
-				? 'gray'
-				: 'gray';
-	// Elapsed time display
+			? veryLongRunning
+				? UI_COLORS.warning
+				: UI_COLORS.compact
+			: veryLongRunning
+				? UI_COLORS.warning
+				: longRunning
+					? UI_COLORS.info
+					: statusMode === 'requesting'
+						? UI_COLORS.brand
+						: UI_COLORS.accent;
+	const textColor = isRetry
+		? UI_COLORS.warning
+		: statusKind === 'compact'
+			? UI_COLORS.textSecondary
+			: UI_COLORS.textSecondary;
+
 	const elapsedText = formatDuration(elapsedMs, { hideTrailingZeros: true });
 	const effortText = thinkingEffort ?? 'medium';
 	const statusMessageWidth = stringWidth(statusText);
@@ -159,6 +155,11 @@ export function StatusAnimationRow({
 		retryAtMs === undefined
 			? null
 			: Math.max(0, Math.ceil((retryAtMs - Date.now()) / 1000));
+	const elapsedColor = veryLongRunning
+		? UI_COLORS.warning
+		: longRunning
+			? UI_COLORS.info
+			: UI_COLORS.textMuted;
 
 	return (
 		<Box
@@ -173,8 +174,10 @@ export function StatusAnimationRow({
 		>
 			{isRetry ? (
 				<>
-					<Box flexShrink={0} width={2}>
-						<Text color="gray">{retrySpinnerFrame}</Text>
+					<Box flexShrink={0} width={3}>
+						<Text color={UI_COLORS.warning}>
+							{retrySpinnerFrame}{' '}
+						</Text>
 					</Box>
 					<Box
 						flexDirection="row"
@@ -183,12 +186,18 @@ export function StatusAnimationRow({
 						flexShrink={0}
 						overflow="hidden"
 					>
-						<Text color="gray">{segments.before}</Text>
+						<Text color={UI_COLORS.textSecondary}>
+							{segments.before}
+						</Text>
 						{segments.shimmer ? (
-							<Text color="white" bold>{segments.shimmer}</Text>
+							<Text color={UI_COLORS.textPrimary} bold>
+								{segments.shimmer}
+							</Text>
 						) : null}
-						<Text color="gray">{segments.after}</Text>
-						<Text color="ansi:blackBright">
+						<Text color={UI_COLORS.textSecondary}>
+							{segments.after}
+						</Text>
+						<Text color={UI_COLORS.textMuted}>
 							{' · '}
 							{retryRemainingSeconds === null
 								? 'waiting to retry'
@@ -201,8 +210,12 @@ export function StatusAnimationRow({
 			) : (
 				<>
 					<Box flexShrink={0} width={3}>
-						<Text color={accentColor} dim={prefixDim} bold={prefixBold}>
-							{'● '}
+						<Text
+							color={accentColor}
+							dim={prefixDim}
+							bold={prefixBold}
+						>
+							{'●  '}
 						</Text>
 					</Box>
 					<Box
@@ -214,33 +227,27 @@ export function StatusAnimationRow({
 					>
 						<Text color={textColor}>{segments.before}</Text>
 						{segments.shimmer ? (
-							<Text color={accentColor} bold>{segments.shimmer}</Text>
+							<Text color={accentColor} bold>
+								{segments.shimmer}
+							</Text>
 						) : null}
 						<Text color={textColor}>{segments.after}</Text>
-						{!isThinking && <Text color="ansi:blackBright">{' ('}</Text>}
-						<Text
-							color={
-								veryLongRunning
-									? 'yellowBright'
-									: longRunning
-										? 'blueBright'
-										: 'ansi:blackBright'
-							}
-						>
-							{!isThinking && elapsedText}
-						</Text>
+						<Text color={UI_COLORS.textMuted}>{'  '}</Text>
+						<Text color={elapsedColor}>{elapsedText}</Text>
 						{isThinking ? (
-							<Text color="ansi:blackBright">
-								{' ('}{elapsedText}{' · '}{effortText}{')'}
+							<Text color={UI_COLORS.textMuted}>
+								{' · '}
+								{effortText}
 							</Text>
 						) : null}
 						{toolCountText ? (
 							<>
-								<Text color="ansi:blackBright"> · </Text>
-								<Text color="magentaBright">{toolCountText}</Text>
+								<Text color={UI_COLORS.textMuted}> · </Text>
+								<Text color={UI_COLORS.brandSoft}>
+									{toolCountText}
+								</Text>
 							</>
 						) : null}
-						{!isThinking && <Text color="ansi:blackBright">{')'}</Text>}
 					</Box>
 				</>
 			)}
