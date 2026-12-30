@@ -12,9 +12,9 @@
 	"license": "UNLICENSED",
 	"type": "module",
 	"bin": {
-		"ChatUI-Cli": "index.tsx",
-		"chatUI": "index.tsx",
-		"efrex": "index.tsx"
+		"ChatUI-Cli": "dist/index.js",
+		"chatUI": "dist/index.js",
+		"efrex": "dist/index.js"
 	},
 	"author": {
 		"name": "Yaqi Li",
@@ -26,8 +26,8 @@
 		"Yaqi Li"
 	],
 	"files": [
-		"index.js",
-		"utils"
+		"dist/index.js",
+		"dist/vendor/ripgrep"
 	],
 	"scripts": {
 		"format": "prettier --write \"./**/*.{js,json}\"",

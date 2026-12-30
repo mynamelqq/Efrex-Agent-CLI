@@ -3,6 +3,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
+import { copyRipgrep } from './copyRipgrep';
 import { getMacroDefines } from './defines';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,7 +18,7 @@ const result = await Bun.build({
 	outdir,
 	target: 'bun',
 	format: 'esm',
-	define: getMacroDefines(),
+	define: getMacroDefines()
 });
 
 if (!result.success) {
@@ -26,3 +27,5 @@ if (!result.success) {
 	}
 	process.exit(1);
 }
+
+copyRipgrep(projectRoot, outdir);
